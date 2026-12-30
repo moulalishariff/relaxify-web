@@ -78,7 +78,7 @@ function discover(){
  const result=fetch(API_BASE+'/api/search/songs?'+new URLSearchParams({query:term,page:0,limit:20}),{signal:controller.signal,credentials:'omit'}).then(r=>r.json()).then(json=>{
  const raw=json?.data?.results||[]
  indexStreams(raw)
- const a=raw.filter(x=>/^[a-z0-9_-]+$/i.test(x.id)).map(x=>({id:x.id,title:cleanName(x.name),artist:cleanName(x.artists?.primary?.map(a=>a.name).join(', ')||x.artists?.all?.map(a=>a.name).join(', ')),album:cleanName(x.album?.name),link:safeLink(x.url)?x.url:'',language:String(x.language||''),cover:x.image?.filter(i=>/^https:\/\/[\w.-]+\.saavncdn\.com\//.test(i.url)).at(-1)?.url||'icon.png'}))
+ const a=raw.filter(x=>/^[a-z0-9_-]+$/i.test(x.id)).map(x=>({id:x.id,title:cleanName(x.name),artist:cleanName(x.artists?.primary?.map(a=>a.name).join(', ')||x.artists?.all?.map(a=>a.name).join(', ')),album:cleanName(x.album?.name),link:safeLink(x.url)?x.url:'',language:String(x.language||''),cover:x.image?.filter(i=>/^https:\/\/[\w.-]+\.saavncdn\.com\//.test(i.url)).at(-1)?.url||'/assets/images/icon.png'}))
  for(let t of a)releases.set(t.id,t)
  if(catalogCache.size>=30)catalogCache.delete(catalogCache.keys().next().value)
  catalogCache.set(term,a);return a
@@ -176,7 +176,7 @@ async function play(k,a,restore=false,move='',bounded=fromCollection()){
   song=k;expanded=false
   audio.src=src
   if(!restore){state.recent=unique([k,...state.recent]);state.counts[k]=(state.counts[k]||0)+1;state.queue=queue;state.current=k;save()}
-  const artwork=arts[k]||httpsOnly(songs[k].cover)||location.origin+'/icon.png'
+  const artwork=arts[k]||httpsOnly(songs[k].cover)||location.origin+'/assets/images/icon.png'
   if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:songs[k].title,artist:songs[k].artist,album:songs[k].album,artwork:[{src:artwork}]})
   if(!restore)audio.play().catch(()=>{if(token===serial)notify('Tap play to start streaming.')})
   render();player()
@@ -235,7 +235,7 @@ function rebindCurrent(){
  }
 }
 function toggle(){if(audio.paused)audio.play().catch(()=>notify('Playback unavailable. Try again.'));else audio.pause()}
-function bar(){return '<div class="track"><img src="cat.svg" alt=""><input aria-label="Playback position" type="range" min="0" max="1000" value="0"></div>'}
+function bar(){return '<div class="track"><img src="/assets/images/cat.svg" alt=""><input aria-label="Playback position" type="range" min="0" max="1000" value="0"></div>'}
 function tick(){
  let d=audio.duration||0,t=audio.currentTime||0
  for(let el of document.querySelectorAll('.track')){el.style.setProperty('--pos',(d?t/d*100:0)+'%');el.querySelector('input').value=d?t/d*1000:0}

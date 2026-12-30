@@ -1,1 +1,6 @@
 .env*
+archive/
+tests/
+coverage/
+test-results/
+.DS_Store

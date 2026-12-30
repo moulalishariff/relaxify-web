@@ -1,1 +1,29 @@
-{"name": "relaxify", "short_name": "relaxify", "start_url": "/", "display": "standalone", "background_color": "#0b0b13", "theme_color": "#0b0b13", "icons": [{"src": "icon.png", "sizes": "1024x1024", "type": "image/png"}], "shortcuts": [{"name": "Queue", "url": "/?action=resume"}, {"name": "Search", "url": "/?action=search"}, {"name": "Library", "url": "/?action=library"}]}
+{
+  "name": "relaxify",
+  "short_name": "relaxify",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0b13",
+  "theme_color": "#0b0b13",
+  "icons": [
+    {
+      "src": "/assets/images/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Queue",
+      "url": "/?action=resume"
+    },
+    {
+      "name": "Search",
+      "url": "/?action=search"
+    },
+    {
+      "name": "Library",
+      "url": "/?action=library"
+    }
+  ]
+}

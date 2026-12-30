@@ -1,7 +1,54 @@
-const key='relaxify-v16'
-self.oninstall=e=>e.waitUntil(caches.open(key).then(c=>c.addAll(['/','/icon.png','/icons.js','/app.js','/features.js','/style.css','/features.css','/tags.js','/scene.svg','/cat.svg','/logo.svg','/app.webmanifest'])).then(()=>self.skipWaiting()))
-self.onactivate=e=>e.waitUntil(Promise.all([self.clients.claim(),caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('relaxify-v')&&k!==key).map(k=>caches.delete(k))))]))
-self.onfetch=e=>{
- if(e.request.method!=='GET'||new URL(e.request.url).pathname.startsWith('/api/')||new URL(e.request.url).origin!==location.origin)return
- e.respondWith(caches.open(key).then(async c=>(await c.match(e.request.mode==='navigate'?'/':e.request))||fetch(e.request)))
-}
+const key = "relaxify-v17";
+const shell = [
+  "/",
+  "/app.webmanifest",
+  "/assets/images/icon.png",
+  "/assets/images/logo.svg",
+  "/assets/images/cat.svg",
+  "/assets/images/scene.svg",
+  "/vendor/icons.js",
+  "/vendor/tags.js",
+  "/scripts/app.js",
+  "/scripts/features.js",
+  "/styles/style.css",
+  "/styles/features.css",
+];
+self.oninstall = (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(key);
+      await cache.addAll(
+        shell.map((path) => new Request(path, { cache: "reload" })),
+      );
+      await self.skipWaiting();
+    })(),
+  );
+self.onactivate = (event) =>
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith("relaxify-v") && k !== key)
+          .map((k) => caches.delete(k)),
+      );
+      await self.clients.claim();
+    })(),
+  );
+self.onfetch = (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (
+    request.method !== "GET" ||
+    url.origin !== location.origin ||
+    !shell.includes(url.pathname)
+  )
+    return;
+  event.respondWith(
+    caches
+      .open(key)
+      .then(
+        async (cache) => (await cache.match(url.pathname)) || fetch(request),
+      ),
+  );
+};

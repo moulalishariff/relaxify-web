@@ -9,7 +9,7 @@ const options=(pairs,value)=>pairs.map(([v,t])=>'<option value="'+esc(v)+'" '+(S
 const language=k=>String(songs[k]?.language||'Unknown').toLowerCase().replace(/^./,x=>x.toUpperCase())
 const credits=k=>unique(songs[k].artist.split(/,\s*/).filter(Boolean))
 const uuid=x=>/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x)
-const brand='<img class="word" src="logo.svg" alt="relaxify">'
+const brand='<img class="word" src="/assets/images/logo.svg" alt="relaxify">'
 const oldRender=render,oldPlayer=player,oldResults=results,oldMenu=menu,oldLyricTick=lyricTick
 let period='All',lastSample,marked=false,savedAt=0,collection,lookupID=0
 function persistTime(){
@@ -259,7 +259,7 @@ function distinct(items){
  })
 }
 function cards(items){
- return '<div class="catalog">'+items.map(t=>'<div class="release"><button class="grow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" src="'+esc(t.cover||'icon.png')+'" alt=""><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></button></div>').join('')+'</div>'
+ return '<div class="catalog">'+items.map(t=>'<div class="release"><button class="grow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" src="'+esc(t.cover||'/assets/images/icon.png')+'" alt=""><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></button></div>').join('')+'</div>'
 }
 let observer,artistDelay
 function homeExtras(){
@@ -331,7 +331,7 @@ async function artistPage(key){
  if(!panel.isConnected||artistToken!==token)return
  artistSet=distinct(a)
  panel.innerHTML=title(artistSet.length+' unique tracks',artistSet.length?add('saveArtist','Save playlist','active'):'')+
- (!completed?add('artist:'+key,'Incomplete · Retry'):'')+'<div class="artistrows">'+artistSet.map(t=>'<button class="row mixrow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" alt="" class="art" src="'+esc(t.cover||'icon.png')+'"><span class="grow"><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></span>'+icon('ellipsis')+'</button>').join('')+'</div>'
+ (!completed?add('artist:'+key,'Incomplete · Retry'):'')+'<div class="artistrows">'+artistSet.map(t=>'<button class="row mixrow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" alt="" class="art" src="'+esc(t.cover||'/assets/images/icon.png')+'"><span class="grow"><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></span>'+icon('ellipsis')+'</button>').join('')+'</div>'
 }
 
 function saveList(name,keys,key=id(),unmatched=[]){

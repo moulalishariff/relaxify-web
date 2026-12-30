@@ -32,3 +32,14 @@ body:has(article:not([hidden])) output{bottom:calc(12px + var(--bottom));top:aut
 .metrics+p{margin-top:14px}
 @media(max-width:460px){main .filters:has([data-extra^="period:"]){gap:4px}main .filters [data-extra^="period:"]{padding:9px 11px}}
 
+
+.full > .line:first-child{touch-action:pan-x;user-select:none;-webkit-user-select:none;min-height:54px;margin-inline:-18px;padding-inline:18px}
+.full>.art{touch-action:pan-y;-webkit-user-drag:none}
+article.reading .full{display:flex;flex-direction:column;height:100%;min-height:420px}
+article.reading .full>.art,article.reading .full>br,article.reading .full>.group+.line{display:none}
+article.reading .full>.lyrics{order:-1;flex:1;min-height:0;display:flex;flex-direction:column;margin:8px 0 14px}
+article.reading .full>.line:first-child{order:-2}
+article.reading #lines{max-height:none;flex:1;overflow:auto;overscroll-behavior:contain;position:relative}
+article.reading .full>.line:has(h2){min-height:0}
+article.reading .full>.line h2{font-size:18px;-webkit-line-clamp:1}
+article.reading .full>p{font-size:14px;margin-bottom:18px}

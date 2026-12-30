@@ -150,7 +150,7 @@ function results(){let q=norm(query),a=all().filter(k=>[songs[k].title,songs[k].
  $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join(''):'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
 function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches]).slice(0,7);save()}}
 let url
-async function play(k,a,restore=false){
+async function play(k,a,restore=false,move='',bounded=fromCollection()){
  if(!canPlay(k))return notify('Add a playable audio file first.')
  let token=++serial
  try{
@@ -169,6 +169,10 @@ async function play(k,a,restore=false){
    src=streamUrl
   }
   queue=unique(a.filter(canPlay));qi=queue.indexOf(k);if(qi<0){queue=[k];qi=0}
+  if(!restore){
+   if(move)movedTo(k,move)
+   else {startOrder(queue,k,bounded);if(bounded)state.repeat=0}
+  }
   song=k;expanded=false
   audio.src=src
   if(!restore){state.recent=unique([k,...state.recent]);state.counts[k]=(state.counts[k]||0)+1;state.queue=queue;state.current=k;save()}
@@ -178,13 +182,57 @@ async function play(k,a,restore=false){
   render();player()
  }catch(e){if(token===serial)notify(e?.message||'Could not play this track.')}
 }
+// Navigation state belongs to the queue, not the screen currently being viewed.
+const navigation=state.navigation??={past:[],future:[],visited:[],bounded:false}
+function startOrder(items,key,bounded){
+ const index=items.indexOf(key)
+ navigation.past=state.shuffle?[]:items.slice(0,Math.max(0,index))
+ navigation.future=[]
+ navigation.visited=[key]
+ navigation.bounded=bounded
+}
+function movedTo(key,move){
+ if(move==='back'){
+  navigation.past.pop()
+  navigation.future.push(song)
+ }else{
+  if(song!==key)navigation.past.push(song)
+  if(navigation.future.at(-1)===key)navigation.future.pop()
+  else navigation.future=[]
+ }
+ navigation.past=navigation.past.slice(-1000)
+ if(!navigation.visited.includes(key))navigation.visited.push(key)
+}
 function step(n,end=false){
  if(!song)return
  if(end&&state.repeat===2){audio.currentTime=0;toggle();return}
- let i=qi+n
- if(state.shuffle&&queue.length>1&&n>0)i=(qi+1+Math.floor(Math.random()*(queue.length-1)))%queue.length
- if(end&&i>=queue.length&&!state.repeat){player();return}
- play(queue[(i+queue.length)%queue.length],queue)
+ const path=n<0?navigation.past:navigation.future
+ while(path.length&&(!queue.includes(path.at(-1))||path.at(-1)===song))path.pop()
+ let target=path.at(-1)
+ if(n<0&&!target){audio.currentTime=0;return}
+ if(!target&&state.shuffle){
+  let choices=queue.filter(k=>k!==song&&!navigation.visited.includes(k))
+  if(!choices.length&&state.repeat===1){
+   navigation.visited=[song]
+   choices=queue.length===1?queue:queue.filter(k=>k!==song)
+  }
+  target=choices[Math.floor(Math.random()*choices.length)]
+ }else if(!target)target=queue[qi+1]||(state.repeat===1?queue[0]:null)
+ if(!target){if(!end)notify('End of queue');player();return}
+ play(target,queue,false,n<0?'back':'forward')
+}
+function fromCollection(){
+ return !!state.lists[view]||view.startsWith('rule:')||view.startsWith('artist:')||
+  ['collection','mix','likes','recent','all','dna'].includes(view)
+}
+function rebindCurrent(){
+ if(!fromCollection())return
+ const items=unique(list.filter(canPlay))
+ if(!items.includes(song))return
+ if(!navigation.bounded||items.length!==queue.length||items.some((k,i)=>queue[i]!==k)){
+  queue=items;qi=items.indexOf(song);state.queue=items
+  startOrder(items,song,true);state.repeat=0;save()
+ }
 }
 function toggle(){if(audio.paused)audio.play().catch(()=>notify('Playback unavailable. Try again.'));else audio.pause()}
 function bar(){return '<div class="track"><img src="cat.svg" alt=""><input aria-label="Playback position" type="range" min="0" max="1000" value="0"></div>'}
@@ -240,17 +288,17 @@ document.onclick=e=>{
  case 'export':{let link=document.createElement('a'),meta=k=>({id:songs[k].sourceId||k,title:songs[k].title,artist:songs[k].artist,album:songs[k].album,thumbnailURL:songs[k].cover||'',provider:songs[k].provider||'local'})
  link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,favorites:state.likes.map(meta),history:state.recent.map(meta),playlists:Object.entries(state.lists).map(([id,p])=>({id,name:p.name,songs:p.items.map(meta)}))})],{type:'application/json'}));link.download='relaxify-library.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);break}
  case 'saavn':{let t=releases.get(k);if(!t)break;remember();let i=upsertRelease(t);if(song===i&&!audio.paused)audio.pause();else play(i,[i,...[...releases.values()].map(upsertRelease)]);break}
- case 'track':remember();if(!canPlay(k)){$('#files').click();break}if(k===song&&!audio.paused){if(e.target.closest('button').classList.contains('grow')){full.hidden=false;player()}else audio.pause()}else if(k===song)toggle();else play(k,list);break
- case 'playall':case 'playlist':{let a=act==='playall'?all():list;play(a.find(canPlay),a);break}
+ case 'track':remember();if(k===song)rebindCurrent();if(!canPlay(k)){$('#files').click();break}if(k===song&&!audio.paused){if(e.target.closest('button').classList.contains('grow')){full.hidden=false;player()}else audio.pause()}else if(k===song)toggle();else if(view==='queue')play(k,queue,false,'forward');else play(k,list);break
+ case 'playall':case 'playlist':{let a=act==='playall'?all():list;play(a.find(canPlay),a,false,'',true);break}
  case 'like':state.likes=state.likes.includes(k)?state.likes.filter(x=>x!==k):[k,...state.likes];save();render();player();break
  case 'toggle':toggle();break
  case 'prev':case 'next':step(act==='prev'?-1:1);break
- case 'full':case 'close':full.hidden=act==='close';player();full.scrollTop=0;break
+ case 'full':case 'close':full.hidden=act==='close';if(full.hidden)expanded=false;player();full.scrollTop=0;break
  case 'repeat':state.repeat=(state.repeat+1)%3;save();player();break
  case 'shuffle':state.shuffle=!state.shuffle;save();player();break
  case 'timer':if(sleep){sleep=0;clearTimeout(timer);notify('Timer cancelled');player();render()}else menu('Sleep timer',[15,30,45,60].map(n=>btn('sleep:'+n,'moon',n+' minutes')).join(''));break
  case 'sleep':sleep=Date.now()+k*60000;timer=setTimeout(()=>{sleep=0;audio.pause();player()},k*60000);player();render();break
- case 'expand':expanded=!expanded;player();$('.lyrics').scrollIntoView();break
+ case 'expand':expanded=!expanded;player();full.scrollTop=0;break
  case 'lrc':lyricsFor=song;$('#lrc').click();break
  case 'seek':audio.currentTime=Number(k);break
  case 'region':region=k;discover();break
@@ -263,7 +311,7 @@ document.onclick=e=>{
  case 'options':menu(s.title,btn('append:'+k,'list-plus','Add to playlist')+(canPlay(k)?btn('nextup:'+k,'skip-forward','Play next'):'')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(state.lists[view]?btn('remove:'+k,'x','Remove from playlist'):'')+(safeLink(s.link)?'<a class="tile" target="_blank" rel="noopener noreferrer" href="'+esc(s.link)+'">Open in JioSaavn ↗</a>':'')+btn('artist:'+s.artist.split(',')[0],'list-music',s.artist.split(',')[0]));break
  case 'remove':state.lists[view].items=state.lists[view].items.filter(x=>x!==k);save();render();break
  case 'block':state.blocked=state.blocked.includes(k)?state.blocked.filter(x=>x!==k):[...state.blocked,k];save();render();break
- case 'nextup':if(!canPlay(k)||song===k)break;if(!song){play(k,[k]);break}queue=queue.filter(x=>x!==k);qi=queue.indexOf(song);queue.splice(qi+1,0,k);state.queue=queue;save();render();notify('Added next');break
+ case 'nextup':if(!canPlay(k)||song===k)break;if(!song){play(k,[k]);break}queue=queue.filter(x=>x!==k);qi=queue.indexOf(song);queue.splice(qi+1,0,k);navigation.future=[k];state.queue=queue;save();render();notify('Added next');break
  case 'append':menu('Add to playlist',btn('new:'+k,'plus','New playlist')+Object.entries(state.lists).map(([i,p])=>btn('put:'+i+':'+k,'list-music',p.name)).join(''));break
  case 'populate':menu('Add songs',all().filter(i=>!state.lists[k].items.includes(i)).map(i=>btn('put:'+k+':'+i,'plus',songs[i].title)).join('')||btn('files','plus','Add music'));break
  case 'put':{let p=state.lists[args[0]];p.items=unique([...p.items,args[1]]);save();render();notify('Added to '+p.name);break}

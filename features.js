@@ -220,6 +220,9 @@ lyricTick=function(t){
 }
 player=function(){
  oldPlayer();logo()
+ full.classList.toggle('reading',expanded)
+ const expand=$('.lyrics [data-a="expand"]')
+ if(expand&&expanded){expand.textContent='Done';expand.setAttribute('aria-label','Close expanded lyrics')}
  document.body.classList.toggle('running',!audio.paused)
  if(!song||full.hidden)return
  full.style.setProperty('--lyricSize',prefs.size+'px')
@@ -531,7 +534,7 @@ audio.addEventListener('seeking',()=>{if(!fade?.switching)endFade()})
 audio.addEventListener('timeupdate',async()=>{
  if(!song||!songs[song]?.local||audio.paused||audio.seeking||state.shuffle||state.repeat||sleep||fade||!Number.isFinite(audio.duration))return
  const seconds=audio.duration-audio.currentTime
- if(prefs.related&&seconds<12&&qi===queue.length-1){
+ if(!navigation.bounded&&prefs.related&&seconds<12&&qi===queue.length-1){
   const current=credits(song).map(norm)
   const next=all().find(k=>songs[k].local&&!queue.includes(k)&&!state.blocked.includes(k)&&credits(k).some(n=>current.includes(norm(n))&&norm(n)!=='unknownartist'))
   if(next){queue.push(next);state.queue=queue;save()}
@@ -552,7 +555,7 @@ audio.addEventListener('timeupdate',async()=>{
   f.tail.volume=f.volume
   f.volume=normalVolume??f.volume;normalVolume=null
   audio.volume=0
-  await play(target,queue)
+  await play(target,queue,false,"forward")
   f.switching=false
   if(song!==target||fade!==f||audio.paused){audio.volume=f.volume;return}
   const start=performance.now(),duration=Math.max(.1,f.tail.duration-f.tail.currentTime)*1000
@@ -586,6 +589,38 @@ document.addEventListener('change',e=>{
  save()
 })
 
+// Only the transport header owns this gesture. Lyrics, seek and album art keep native scrolling.
+let headerDrag
+full.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||e.button!==0)return
+ const artwork=!!e.target.closest('.full > .art')
+ if(!artwork&&!e.target.closest('.full > .line:first-child'))return
+ headerDrag={artwork,id:e.pointerId,x:e.clientX,y:e.clientY}
+})
+window.addEventListener('pointercancel',()=>{headerDrag=null})
+window.addEventListener('pointerup',e=>{
+ if(headerDrag?.id!==e.pointerId)return
+ const dx=e.clientX-headerDrag.x,dy=e.clientY-headerDrag.y
+ const artwork=headerDrag.artwork
+ headerDrag=null
+ if(artwork){
+  if(!full.hidden&&Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.7)step(dx<0?1:-1)
+  return
+ }
+ if(full.hidden||dy<48||dy<1.5*Math.abs(dx))return
+ full.hidden=true;expanded=false
+ player()
+ full.scrollTop=0
+ const suppress=event=>{event.preventDefault();event.stopImmediatePropagation()}
+ document.addEventListener('click',suppress,{capture:true,once:true})
+ setTimeout(()=>document.removeEventListener('click',suppress,true),320)
+})
+document.addEventListener('keydown',event=>{
+ if(modal.open||full.hidden||event.key!=='Escape')return
+ if(expanded)expanded=false
+ else full.hidden=true
+ player();full.scrollTop=0
+})
 const shortcut=new URLSearchParams(location.search).get('action')
 if(['library','search'].includes(shortcut))go(shortcut)
 else if(['resume','next'].includes(shortcut))go('queue')

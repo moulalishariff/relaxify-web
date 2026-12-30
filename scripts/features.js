@@ -301,7 +301,7 @@ render=function(){
    row.after(controls)
   })
   $('main header').insertAdjacentHTML('afterend',add('rename','Rename')+add('deleteList','Delete playlist')+add('import:'+view,'Add track list'))
-  if(p.unmatched?.length)main.insertAdjacentHTML('beforeend',sec('Unavailable',p.unmatched.map(t=>'<p>'+esc(t.title)+' · '+esc(t.artist)+'</p>').join('')+add('repair','Match again')))
+  if(p.unmatched?.length)main.insertAdjacentHTML('beforeend',sec('Unavailable',p.unmatched.map(t=>'<p>'+esc(t.title)+' · '+esc(t.artist)+'</p>').join('')+add('repair','Match again')+add('catalogRepair','Search catalog for missing songs')))
  }
  toolsForView()
  if(view==='home')homeExtras()
@@ -336,8 +336,15 @@ async function loadLyrics(k){
   if(t.album)params.set('album_name',t.album)
   if(t.duration)params.set('duration',Math.round(t.duration))
   const r=await fetch('https://lrclib.net/api/get?'+params,{signal:AbortSignal.timeout(9000),credentials:'omit'})
-  if(!r.ok)throw Error()
-  const data=await r.json()
+  let data=r.ok?await r.json():{}
+  if(!data.syncedLyrics&&!data.plainLyrics&&prefs.lyrics){
+   const title=t.title.replace(/\s*\(?from\s+["'].*$/i,'').trim()
+   const artist=t.artist.split(',')[0].trim()
+   const search=await fetch('https://lrclib.net/api/search?'+new URLSearchParams({track_name:title,artist_name:artist}),{signal:AbortSignal.timeout(9000),credentials:'omit'})
+   if(!search.ok)throw Error()
+   data=(await search.json()).filter(x=>titleKey(x.trackName||'')===titleKey(title)&&norm(x.artistName).includes(norm(artist))&&(!t.duration||Math.abs(x.duration-t.duration)<5))
+    .sort((a,b)=>Number(!!b.syncedLyrics)-Number(!!a.syncedLyrics)||Math.abs(a.duration-t.duration)-Math.abs(b.duration-t.duration))[0]||{}
+  }
   const lines=String(data.syncedLyrics||'').split(/\r?\n/).flatMap(line=>Array.from(line.matchAll(/\[(\d+):([\d.]+)\]/g),m=>({time:+m[1]*60+parseFloat(m[2]),text:line.replace(/\[[^\]]+\]/g,'').trim()}))).filter(l=>l.text&&Number.isFinite(l.time)).sort((a,b)=>a.time-b.time)
   if(prefs.lyrics)online.set(k,lines.length?lines:data.plainLyrics?[{time:0,text:data.plainLyrics}]:[])
  }catch{online.set(k,[])}
@@ -486,15 +493,50 @@ function saveList(name,keys,key=id(),unmatched=[]){
  state.lists[key]={...existing,name,items:unique([...(existing?.items||[]),...keys]),unmatched}
  save();go(key)
 }
-function matchTrack(t){
- const name=titleKey(t.title)
+function sameRecording(t,candidate){
  const artists=String(t.artist||'').split(/,\s*/).map(norm).filter(Boolean)
- return all().find(k=>name===titleKey(songs[k].title)&&(!artists.length||credits(k).some(x=>artists.includes(norm(x))))&&(!t.duration||!songs[k].duration||Math.abs(t.duration-songs[k].duration)<6))
+ return titleKey(t.title)===titleKey(candidate.title)&&(!artists.length||candidate.artist.split(/,\s*/).some(x=>artists.includes(norm(x))))&&(!t.duration||!candidate.duration||Math.abs(t.duration-candidate.duration)<6)
 }
-function importTracks(name,tracks,key){
+function matchTrack(t){
+ return all().find(k=>canPlay(k)&&sameRecording(t,songs[k]))
+}
+async function resolvePlaylist(tracks,progress,signal){
+ let next=0,done=0,limited=false
+ const results=new Map()
+ async function worker(){
+  while(next<tracks.length&&!signal.aborted&&!limited){
+   const t=tracks[next++]
+   if(!t.unavailable&&t.title&&!matchTrack(t)){
+    try{
+     const query=[t.title.split(/\s+\(From /i)[0],String(t.artist||'').split(',')[0]].join(' ').trim()
+     const r=await fetch(API_BASE+'/api/search/songs?'+new URLSearchParams({query,page:0,limit:12}),{credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])})
+     if(r.status===429)limited=true
+     if(r.ok){
+      for(const x of (await r.json()).data?.results||[]){
+       const candidate=record(x)
+       if(candidate&&sameRecording(t,candidate)){
+        results.set(t,candidate)
+        break
+       }
+      }
+     }
+    }catch{if(signal.aborted)return}
+   }
+   progress.textContent='Matching '+(++done)+' of '+tracks.length
+  }
+ }
+ await Promise.all(Array.from({length:4},worker))
+ return results
+}
+function importTracks(name,tracks,key,results=new Map()){
  const matched=[],unmatched=[]
  for(const t of tracks){
-  const k=!t.unavailable&&matchTrack(t)
+  let k=!t.unavailable&&matchTrack(t)
+  const hit=results.get(t)
+  if(!k&&hit){
+   k=all().find(i=>songs[i].sourceId===hit.id&&!songs[i].local)||id()
+   songs[k]={...songs[k],...hit,provider:'JioSaavn',sourceId:hit.id,link:hit.permalink}
+  }
   if(k)matched.push(k)
   else unmatched.push({id:id(),title:String(t.title),artist:String(t.artist||''),duration:t.duration||null,unavailable:!!t.unavailable})
  }
@@ -503,7 +545,7 @@ function importTracks(name,tracks,key){
 }
 function importForm(key){
  const existing=state.lists[key]
- menu('Import playlist','<form id="tracks"><label>Name<input name="name" maxlength="100" value="'+esc(existing?.name)+'" placeholder="Playlist name"></label><label>Track list<textarea name="tracks" rows="5" placeholder="Track title - Artist&#10;One per line"></textarea></label><details><summary>Public Spotify link</summary><input name="url" type="url" placeholder="https://open.spotify.com/playlist/…"><input name="code" type="password" autocomplete="off" placeholder="Pairing code"><p>Use your own public playlist. The code goes to your linked playlist server for this request only.</p></details><p id="progress">Matches titles against your library. Unmatched tracks are kept for later.</p><button class="primary">Import</button></form>')
+ menu('Import playlist','<form id="tracks"><label>Name<input name="name" maxlength="100" value="'+esc(existing?.name)+'" placeholder="Playlist name"></label><label>Track list<textarea name="tracks" rows="5" placeholder="Track title - Artist&#10;One per line"></textarea></label><details><summary>Public Spotify link</summary><input name="url" type="url" placeholder="https://open.spotify.com/playlist/…"><input name="code" type="password" autocomplete="off" placeholder="Pairing code"><p>Use your own public playlist. The code goes to your linked playlist server for this request only.</p></details><p id="progress">Spotify imports search your library and send missing titles and artists to the catalog. Unmatched tracks are kept for later.</p><button class="primary">Import</button></form>')
  const form=$('#tracks'),progress=$('#progress'),token=++lookupID
  form.insertAdjacentHTML('beforeend',add('cancelImport','Cancel import','active'))
  form.onsubmit=async e=>{
@@ -536,7 +578,9 @@ function importForm(key){
     if(title)tracks.push({title,artist:artist.join(' - ')})
    }
    if(!tracks.length)throw Error('Enter a track list or Spotify link.')
-   importTracks(String(name||'Imported playlist'),tracks,key||undefined)
+   const results=url?await resolvePlaylist(tracks,progress,abort.signal):new Map()
+   if(abort.signal.aborted||!form.isConnected||!modal.open||token!==lookupID)return
+   importTracks(String(name||'Imported playlist'),tracks,key||undefined,results)
   }catch(err){progress.textContent=err.message}
   finally{modal.removeEventListener('close',stop);form.querySelector('button').disabled=false;form.elements.code.value=''}
  }
@@ -653,6 +697,15 @@ async function act(action,k){
  case 'iosbackup':return exportIOS()
  case 'cancelImport':lookupID++;break
  case 'import':return importForm(k)
+ case 'catalogRepair':{
+  const key=view,p=state.lists[key],tracks=p.unmatched,token=++lookupID
+  const controller=new AbortController()
+  menu('Search catalog','<p id="resolveProgress">Matching songs…</p>'+add('cancelImport','Cancel'))
+  modal.addEventListener('close',()=>controller.abort(),{once:true})
+  const hits=await resolvePlaylist(tracks,$('#resolveProgress'),controller.signal)
+  if(modal.open&&!controller.signal.aborted&&lookupID===token&&state.lists[key]===p&&view===key)importTracks(p.name,tracks,key,hits)
+  break
+ }
  case 'repair':{const p=state.lists[view];importTracks(p.name,p.unmatched,view);break}
  case 'cache':catalogCache.clear();charts.clear();artistNames.clear();online.clear();notify('Search and chart cache cleared');break
  case 'history':if(confirm('Clear recent listening history and history-based mixes?')){state.recent=[];prefs.dates={};save();render()}break

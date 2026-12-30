@@ -124,6 +124,23 @@ const { chromium } = require("playwright-core"),
     await page.click("[data-extra=import]");
     await page.click("[data-extra=cancelImport]");
     await page.waitForSelector("dialog", { state: "hidden" });
+    await page.route("**/api/playlist?*", route => route.fulfill({json:{
+      name:"Import test", offset:0, total:3, tracks:[
+        {title:"Demo 1",artist:"Tester"}, {title:"Demo 1",artist:"Tester"},
+        {title:"Demo 1",artist:"Other"}
+      ]
+    }}));
+    await page.click("[data-extra=import]");
+    await page.click("#tracks summary");
+    await page.fill("#tracks [name=url]", "https://open.spotify.com/playlist/"+"a".repeat(22));
+    await page.fill("#tracks [name=code]", "a".repeat(64));
+    await page.click("#tracks .primary");
+    await page.waitForFunction(()=>state.lists[view]?.name==="Import test");
+    assert.deepEqual(await page.evaluate(()=>{
+      const list=state.lists[view];
+      return [list.items.length,canPlay(list.items[0]),list.unmatched.length];
+    }), [1,true,1]);
+    console.log("PASS playlist lookup, duplicate and unmatched artist");
     await page.click("[data-a=home]");
     await page.waitForSelector(".suggest[data-a=demo]");
     await page.click("[data-a=search]");

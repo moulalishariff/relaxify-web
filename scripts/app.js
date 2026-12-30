@@ -258,7 +258,7 @@ function lyricTick(t){
  if(i===lastLine)return
  lastLine=i
  if(!lines.length){el.innerHTML=btn('lrc','upload','Import LRC or text');return}
- if(!expanded||!el.children.length)el.innerHTML=lines.map((l,j)=>expanded||j>=Math.max(i-2,0)&&j<=Math.max(i,0)+2?btn('seek:'+l.time,'',l.text,'','Lyric '+(j+1)): '').join('')
+ if(!expanded||!el.querySelector('[data-a^="seek:"]'))el.innerHTML=lines.map((l,j)=>expanded||j>=Math.max(i-2,0)&&j<=Math.max(i,0)+2?btn('seek:'+l.time,'',l.text,'','Lyric '+(j+1)): '').join('')
  el.querySelector('.active')?.classList.remove('active')
  let line=el.querySelector('[data-a="seek:'+lines[i]?.time+'"]')
  if(line){line.classList.add('active');if(expanded)el.scrollTop=line.offsetTop-el.offsetTop-el.clientHeight/2}

@@ -44,7 +44,7 @@ audio.addEventListener('timeupdate',()=>{
 })
 audio.addEventListener('seeking',()=>lastSample=null)
 audio.addEventListener('pause',persistTime)
-window.addEventListener('pagehide',persistTime)
+window.addEventListener('pagehide',()=>{if(!audio.paused)persistTime()})
 function dna(){
  const start=new Date()
  start.setHours(0,0,0,0)

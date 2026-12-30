@@ -94,7 +94,8 @@ let db,view='home',list=[],song,queue=[],qi=0,query='',timer,toastTimer,expanded
 let state=JSON.parse(localStorage.getItem('relaxify1')||'null')||{songs:{},likes:[],recent:[],lists:{},searches:[],repeat:0,shuffle:false,counts:{},blocked:[]}
 const songs=state.songs,all=()=>Object.keys(songs).reverse(),id=()=>crypto.randomUUID(),unique=a=>[...new Set(a)],fmt=n=>isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'0:00'
 function notify(t){let o=$('output');o.hidden=false;o.textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>o.hidden=true,3500)}
-function save(){try{localStorage.setItem('relaxify1',JSON.stringify(state))}catch{notify('Browser storage full. Export your library. Free up space and try again.')}}
+let storageFailed=false
+function save(){try{localStorage.setItem('relaxify1',JSON.stringify(state));storageFailed=false}catch{storageFailed=true;notify('Browser storage full. Export your library. Free up space and try again.')}}
 function storage(table,key,value){return new Promise((ok,no)=>{let tx=db.transaction(table,value?'readwrite':'readonly'),st=tx.objectStore(table),req=value?st.put(value,key):st.get(key);tx.oncomplete=()=>ok(req.result);tx.onabort=()=>no(tx.error)})}
 function norm(t){return String(t||'').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu,'')}
 function match(t){return all().find(k=>norm(songs[k].title)===norm(t.title)&&norm(songs[k].artist)===norm(t.artist))}
@@ -150,7 +151,9 @@ function results(){let q=norm(query),a=all().filter(k=>[songs[k].title,songs[k].
  $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join(''):'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
 function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches]).slice(0,7);save()}}
 let url
-async function play(k,a,restore=false,move='',bounded=fromCollection()){
+let pendingActions=0
+async function play(...args){pendingActions++;try{return await startTrack(...args)}finally{pendingActions--}}
+async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
  if(!canPlay(k))return notify('Add a playable audio file first.')
  let token=++serial
  try{
@@ -321,4 +324,3 @@ document.onclick=e=>{
 dbOpen.onsuccess=async()=>{db=dbOpen.result;await Promise.all(all().map(async k=>{let pic=await storage('art',k);if(pic)arts[k]=URL.createObjectURL(pic)}));render();if(state.current&&canPlay(state.current))play(state.current,state.queue,true)}
 dbOpen.onerror=()=>notify('Allow browser storage to use your music library.')
 render()
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')

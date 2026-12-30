@@ -1,4 +1,4 @@
-const key = "relaxify-v17";
+const key = "relaxify-vlocal-build";
 const shell = [
   "/",
   "/app.webmanifest",
@@ -9,6 +9,7 @@ const shell = [
   "/vendor/icons.js",
   "/vendor/tags.js",
   "/scripts/app.js",
+  "/scripts/updates.js",
   "/scripts/features.js",
   "/styles/style.css",
   "/styles/features.css",
@@ -51,4 +52,9 @@ self.onfetch = (event) => {
         async (cache) => (await cache.match(url.pathname)) || fetch(request),
       ),
   );
+};
+
+self.onmessage = (event) => {
+  if (event.data === "release")
+    event.ports[0]?.postMessage(key.slice("relaxify-v".length));
 };

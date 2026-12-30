@@ -8,7 +8,7 @@ Serve this directory at the site root over HTTPS or localhost. No frontend build
 - `vendor/` contains third-party scripts and license notices.
 - `api/` holds the server-side playlist handler.
 - `archive/feature.js` preserves an inactive variant. The active file is `scripts/features.js`.
-- `sw.js` stays at the root for offline access. Update its cache version whenever a cached file changes.
+- `sw.js` stays at the root for offline access. Keep the cache list in sync with local assets. Vercel runs `npm run build` to generate a unique worker and HTML release ID in `dist/`. The source marker stays unchanged.
 
 ## Checks
 

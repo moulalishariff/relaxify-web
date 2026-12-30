@@ -11,6 +11,7 @@ const { chromium } = require("playwright-core"),
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(4000);
+    let release = "local-build";
     const server = require("http").createServer((req, res) => {
       const f = req.url.split("?")[0].slice(1) || "index.html";
       if (
@@ -31,7 +32,12 @@ const { chromium } = require("playwright-core"),
           png: "image/png",
         }[f.split(".")[1]] || "application/json",
       );
-      res.end(fs.readFileSync(f));
+      const bytes = fs.readFileSync(f);
+      res.end(
+        ["index.html", "sw.js"].includes(f)
+          ? bytes.toString().replaceAll("local-build", release)
+          : bytes,
+      );
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     server.unref();
@@ -87,6 +93,49 @@ const { chromium } = require("playwright-core"),
     });
     await page.click('[data-a="playlist"]');
     await page.waitForFunction(() => song === "a" && !audio.paused);
+    await page.evaluate(() => {
+      state.likes = ["a"];
+      save();
+    });
+    release = "new-release";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForFunction(async () =>
+      (await caches.keys()).includes("relaxify-vnew-release"),
+    );
+    await page.waitForTimeout(3800);
+    assert(
+      await page.evaluate(
+        () =>
+          !audio.paused &&
+          audio.currentTime > 3 &&
+          document.querySelector("meta[name=release]").content ===
+            "local-build",
+      ),
+    );
+    const loaded = page.waitForEvent("load", { timeout: 10000 });
+    const position = await page.evaluate(() => {
+      audio.pause();
+      return audio.currentTime;
+    });
+    await loaded;
+    await page.waitForFunction(() => song === "a" && audio.currentTime > 3);
+    assert(
+      await page.evaluate(
+        (t) =>
+          audio.paused &&
+          Math.abs(t - audio.currentTime) < 0.5 &&
+          state.likes[0] === "a" &&
+          state.lists.demo.items.length === 3 &&
+          state.shuffle &&
+          queue.length === 3 &&
+          document.querySelector("meta[name=release]").content ===
+            "new-release",
+        position,
+      ),
+    );
+    console.log(
+      "PASS upgrade deferred during playback, then reloaded with saved data and position",
+    );
     await page.evaluate(() => step(1));
     await page.waitForFunction(() => song !== "a");
     const second = await page.evaluate(() => song);

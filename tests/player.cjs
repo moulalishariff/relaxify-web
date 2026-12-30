@@ -41,9 +41,24 @@ const { chromium } = require("playwright-core"),
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     server.unref();
-    await page.route("https://**/*", (r) =>
-      r.fulfill({ json: { data: { results: [] } } }),
-    );
+    await page.route("https://**/*", (r) => {
+      const url = new URL(r.request().url());
+      const pageIndex = Number(url.searchParams.get("page"));
+      const items = Array.from({ length: pageIndex ? 2 : 20 }, (_, i) => ({
+        id: "t" + (i + 20 * pageIndex),
+        name: "Demo " + (i + 20 * pageIndex),
+        album: { name: "Test album" },
+        artists: { primary: [{ name: "Tester" }] },
+      }));
+      const data = url.pathname.endsWith("/artists")
+        ? { results: [{ id: "123", name: "Tester" }] }
+        : {
+            results: items,
+            songs: items,
+            total: 20 + (url.pathname.includes("/search/") ? 2 : 0),
+          };
+      return r.fulfill({ json: { data } });
+    });
     await page.goto("http://127.0.0.1:" + server.address().port);
     await page.waitForFunction(() => navigator.serviceWorker.controller);
     await page.waitForFunction(
@@ -91,12 +106,46 @@ const { chromium } = require("playwright-core"),
       state.repeat = 1;
       go("demo");
     });
+    await page.click('[data-a="library"]');
+    await page.click('[data-a="dna"]');
+    await page.click('[data-extra="period:Week"]');
+    assert.equal(await page.locator(".bars button").count(), 7);
+    await page.click("[data-extra=earlier]");
+    await page.click("[data-extra=later]");
+    await page.click('[data-extra="period:Year"]');
+    assert.equal(await page.locator(".bars button").count(), 12);
+    await page.click("[data-a=settings]");
+    assert.equal(await page.locator("#fade option").count(), 13);
+    await page.selectOption("#quality", "dataSaver");
+    assert.equal(await page.evaluate(() => state.extras.quality), "dataSaver");
+    await page.click("[data-extra=local]");
+    await page.waitForSelector(".usage");
+    await page.click("[data-a=library]");
+    await page.click("[data-extra=import]");
+    await page.click("[data-extra=cancelImport]");
+    await page.waitForSelector("dialog", { state: "hidden" });
+    await page.click("[data-a=home]");
+    await page.waitForSelector(".suggest[data-a=demo]");
+    await page.click("[data-a=search]");
+    await page.fill("#query", "tester");
+    await page.click('[data-extra="moreResults:1"]');
+    await page.waitForSelector("text=End of available results");
+    await page.click('[data-extra="artist:123"]');
+    await page.click("[data-extra=artistAlbums]");
+    await page.click('[data-extra="artistAlbum:0"]');
+    assert.equal(await page.locator("main h1").innerText(), "Test album");
+    await page.evaluate(() => go("demo"));
+    await page.waitForSelector("[data-extra=shuffleSet]");
+    console.log(
+      "PASS Music DNA, offline manager, Home, pagination, artist albums, playlist actions",
+    );
     await page.click('[data-a="playlist"]');
     await page.waitForFunction(() => song === "a" && !audio.paused);
     await page.evaluate(() => {
       state.likes = ["a"];
       save();
     });
+    await page.waitForFunction(() => audio.currentTime > 1);
     release = "new-release";
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.waitForFunction(async () =>

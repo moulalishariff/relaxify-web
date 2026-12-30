@@ -15,7 +15,7 @@
   "shortcuts": [
     {
       "name": "Queue",
-      "url": "/?action=resume"
+      "url": "/?action=queue"
     },
     {
       "name": "Search",
@@ -24,6 +24,14 @@
     {
       "name": "Library",
       "url": "/?action=library"
+    },
+    {
+      "name": "Resume",
+      "url": "/?action=resume"
+    },
+    {
+      "name": "Next song",
+      "url": "/?action=next"
     }
   ]
 }

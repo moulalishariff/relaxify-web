@@ -15,7 +15,10 @@ function safeLink(x){return /^https:\/\/(www\.)?jiosaavn\.com\/song\//i.test(x||
 function httpsOnly(x){try{const u=new URL(x);return u.protocol==='https:'?u.href:''}catch{return ''}}
 function pickAudioUrl(assets){
  if(!Array.isArray(assets))return ''
- for(const q of ['320kbps','160kbps','96kbps']){
+ const quality=state.extras?.quality
+ const rates=quality==='standard'?[160,96,48,12,320]:quality==='dataSaver'?[48,96,12,160,320]:[320,160,96,48,12]
+ for(const rate of rates){
+  const q=rate+'kbps'
   const match=assets.find(a=>a?.quality===q&&httpsOnly(a?.url))
   if(match)return httpsOnly(match.url)
  }
@@ -50,13 +53,13 @@ async function resolveStream(sourceId,refresh=false){
  }finally{clearTimeout(timeout)}
 }
 function upsertRelease(t){
- let i=all().find(j=>songs[j].sourceId===t.id||songs[j].link===t.link)||match(t)||id()
+ let i=all().find(j=>songs[j].sourceId===t.id||(t.link&&songs[j].link===t.link))||match(t)||id()
  songs[i]={...songs[i],...t,sourceId:t.id,provider:'JioSaavn'}
  save()
  return i
 }
 function release(t){
- const k=t.id,liked=state.likes.some(i=>songs[i]?.sourceId===k||songs[i]?.link===t.link)
+ const k=t.id,liked=state.likes.some(i=>songs[i]?.sourceId===k||(t.link&&songs[i]?.link===t.link))
  const playing=songs[song]?.sourceId===k&&!audio.paused
  return '<div class="release"><button class="grow" data-a="saavn:'+esc(k)+'"><img loading="lazy" alt="" src="'+esc(t.cover)+'"><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small><em>'+(playing?'Playing':'Stream ▸')+'</em></button>'+btn('favorite:'+k,'heart','',liked?'active':'','Like '+t.title)+'</div>'
 }
@@ -67,7 +70,9 @@ function discover(){
  if(!box)return
  box.innerHTML=title(home?'Discover music':'JioSaavn')+(home?'<div class="filters">'+['Hindi','Telugu','English','Tamil','Malayalam','Punjabi'].map(x=>btn('region:'+x,'',x,'pill '+(region===x?'active':''))).join('')+'</div>':'')+'<div class="matches"></div>'
  const out=box.querySelector('.matches')
- function show(records){out.innerHTML=records.length?'<div class="catalog '+(home?'':'vertical')+'">'+records.map(release).join('')+'</div>':'<p>No catalog matches. Try another title or artist.</p>'}
+ function show(records){out.innerHTML=records.length?'<div class="catalog '+(home?'':'vertical')+'">'+records.map(release).join('')+'</div>':'<p>No catalog matches. Try another title or artist.</p>'
+ if(!home&&records.length===20)out.insertAdjacentHTML('beforeend','<button class="pill" data-extra="moreResults:1">Load more</button>')
+ }
  if(catalogCache.has(term))return show(catalogCache.get(term))
  if(lookup?.term===term){lookup.result.then(show,fail);return}
  function fail(){out.innerHTML='<p>Catalog unavailable. Check your connection.</p>'+btn('retry','search','Try again')}
@@ -78,7 +83,7 @@ function discover(){
  const result=fetch(API_BASE+'/api/search/songs?'+new URLSearchParams({query:term,page:0,limit:20}),{signal:controller.signal,credentials:'omit'}).then(r=>r.json()).then(json=>{
  const raw=json?.data?.results||[]
  indexStreams(raw)
- const a=raw.filter(x=>/^[a-z0-9_-]+$/i.test(x.id)).map(x=>({id:x.id,title:cleanName(x.name),artist:cleanName(x.artists?.primary?.map(a=>a.name).join(', ')||x.artists?.all?.map(a=>a.name).join(', ')),album:cleanName(x.album?.name),link:safeLink(x.url)?x.url:'',language:String(x.language||''),cover:x.image?.filter(i=>/^https:\/\/[\w.-]+\.saavncdn\.com\//.test(i.url)).at(-1)?.url||'/assets/images/icon.png'}))
+ const a=raw.filter(x=>/^[a-z0-9_-]+$/i.test(x.id)).map(x=>({id:x.id,duration:Number(x.duration)||0,title:cleanName(x.name),artist:cleanName(x.artists?.primary?.map(a=>a.name).join(', ')||x.artists?.all?.map(a=>a.name).join(', ')),album:cleanName(x.album?.name),link:safeLink(x.url)?x.url:'',language:String(x.language||''),cover:x.image?.filter(i=>/^https:\/\/[\w.-]+\.saavncdn\.com\//.test(i.url)).at(-1)?.url||'/assets/images/icon.png'}))
  for(let t of a)releases.set(t.id,t)
  if(catalogCache.size>=30)catalogCache.delete(catalogCache.keys().next().value)
  catalogCache.set(term,a);return a
@@ -112,7 +117,7 @@ async function addFile(f){
 $('#files').onchange=async e=>{let fs=[...e.target.files];e.target.value='';let n=0;for(let f of fs){try{notify('Adding '+f.name);await addFile(f);n++}catch{break}}notify(n+' of '+fs.length+' added to this browser');go('all')}
 $('#backup').onchange=async e=>{try{let b=JSON.parse(await e.target.files[0].text());if(b.version!==1||!Array.isArray(b.playlists))throw Error()
  state.likes=unique([...state.likes,...b.favorites.map(addMeta)]);state.recent=unique([...state.recent,...b.history.map(addMeta)])
- for(let p of b.playlists){let key=Object.keys(state.lists).find(k=>state.lists[k].name===p.name)||id();state.lists[key]={name:String(p.name),items:unique([...(state.lists[key]?.items||[]),...p.songs.map(addMeta)])}}
+ for(let p of b.playlists){let key=Object.keys(state.lists).find(k=>state.lists[k].name===p.name)||id();state.lists[key]={...state.lists[key],name:String(p.name),items:unique([...(state.lists[key]?.items||[]),...p.songs.map(addMeta)])}}
  save();go('library');notify('Library merged.')}catch{notify('Choose a relaxify JSON library backup.')}e.target.value=''}
 function art(k){
  const src=arts[k]||httpsOnly(songs[k]?.cover)
@@ -149,7 +154,7 @@ function day(k){return Math.sin(parseInt(k.slice(0,6),16)+Math.floor(Date.now()/
 function results(){let q=norm(query),a=all().filter(k=>[songs[k].title,songs[k].artist,songs[k].album].some(x=>norm(x).includes(q)))
  let artists=unique(a.flatMap(k=>songs[k].artist.split(/, */))).filter(n=>norm(n).includes(q)).slice(0,5)
  $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join(''):'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
-function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches]).slice(0,7);save()}}
+function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches.filter(x=>norm(x)!==norm(query))]).slice(0,7);save()}}
 let url
 let pendingActions=0
 async function play(...args){pendingActions++;try{return await startTrack(...args)}finally{pendingActions--}}
@@ -290,7 +295,7 @@ document.onclick=e=>{
  case 'files':case 'backup':$('#'+act).click();break
  case 'export':{let link=document.createElement('a'),meta=k=>({id:songs[k].sourceId||k,title:songs[k].title,artist:songs[k].artist,album:songs[k].album,thumbnailURL:songs[k].cover||'',provider:songs[k].provider||'local'})
  link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,favorites:state.likes.map(meta),history:state.recent.map(meta),playlists:Object.entries(state.lists).map(([id,p])=>({id,name:p.name,songs:p.items.map(meta)}))})],{type:'application/json'}));link.download='relaxify-library.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);break}
- case 'saavn':{let t=releases.get(k);if(!t)break;remember();let i=upsertRelease(t);if(song===i&&!audio.paused)audio.pause();else play(i,[i,...[...releases.values()].map(upsertRelease)]);break}
+ case 'saavn':{let t=releases.get(k);if(!t)break;remember();let i=upsertRelease(t);if(song===i&&!audio.paused){full.hidden=false;player()}else play(i,[i,...[...releases.values()].map(upsertRelease)]);break}
  case 'track':remember();if(k===song)rebindCurrent();if(!canPlay(k)){$('#files').click();break}if(k===song&&!audio.paused){if(e.target.closest('button').classList.contains('grow')){full.hidden=false;player()}else audio.pause()}else if(k===song)toggle();else if(view==='queue')play(k,queue,false,'forward');else play(k,list);break
  case 'playall':case 'playlist':{let a=act==='playall'?all():list;play(a.find(canPlay),a,false,'',true);break}
  case 'like':state.likes=state.likes.includes(k)?state.likes.filter(x=>x!==k):[k,...state.likes];save();render();player();break

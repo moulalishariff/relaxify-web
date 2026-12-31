@@ -24,7 +24,7 @@ const JAM_CONFIG = {
   let heartbeatTimer = null
   let clockOffsetMs = 0 // estimated (hostTime - localTime)
   let lastRttMs = 0
-  let pendingJoinCode = new URLSearchParams(location.search).get('jam') || ''
+  let pendingJoinCode = (new URLSearchParams(location.search).get('jam') || '').toLowerCase()
 
   const clientId = (() => {
     let saved = localStorage.getItem(ID_KEY)
@@ -42,11 +42,24 @@ const JAM_CONFIG = {
   const isHost = () => Boolean(roomCode && channel && (!hostId || hostId === clientId))
   const nowHostTime = () => Date.now() + clockOffsetMs
 
-  function makeCode(len = 10) {
+  function makeCode(len = 6) {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
     const bytes = new Uint8Array(len)
     crypto.getRandomValues(bytes)
     return Array.from(bytes, (b) => chars[b % chars.length]).join('')
+  }
+
+  function extractRoomCode(raw) {
+    const text = String(raw || '').trim()
+    if (!text) return ''
+    try {
+      const u = new URL(text)
+      const q = u.searchParams.get('jam')
+      if (q && /^[a-z0-9]{4,24}$/i.test(q)) return q.toLowerCase()
+    } catch {}
+    const m = text.match(/[?&]jam=([a-z0-9]{4,24})/i)
+    if (m) return m[1].toLowerCase()
+    return /^[a-z0-9]{4,24}$/i.test(text) ? text.toLowerCase() : ''
   }
 
   function roomLink(code = roomCode) {
@@ -247,6 +260,7 @@ const JAM_CONFIG = {
     }
     const nick = getNick() || 'Listener'
     await leaveRoom(false)
+    code = String(code || '').trim().toLowerCase()
     roomCode = code
     hostId = asHost ? clientId : ''
     clockOffsetMs = 0
@@ -341,6 +355,16 @@ const JAM_CONFIG = {
     }
   }
 
+  async function copyCode() {
+    const display = roomCode.toUpperCase()
+    try {
+      await navigator.clipboard.writeText(display)
+      notify('Jam code copied: ' + display)
+    } catch {
+      notify('Code: ' + display)
+    }
+  }
+
   function renderJamPage() {
     const header =
       '<header>' +
@@ -379,7 +403,11 @@ const JAM_CONFIG = {
         '<div class="jam-status"><span class="jam-dot"></span><b>Live Jam session</b>' +
         (lastRttMs ? '<small class="jam-rtt">' + Math.round(lastRttMs) + ' ms</small>' : '') +
         '</div>' +
-        '<p>Share this link with your friend — both players stay in sync until someone leaves.</p>' +
+        '<div class="jam-code-row">' +
+        '<div><small class="jam-code-label">Jam code</small><div class="jam-code">' + esc(roomCode.toUpperCase()) + '</div></div>' +
+        '<button class="pill" data-jam="copy-code">Copy code</button>' +
+        '</div>' +
+        '<p>Share the code (stays inside your Home Screen app) or the link below.</p>' +
         '<input type="text" readonly id="jam-link" value="' + esc(link) + '" />' +
         '<div class="jam-actions">' +
         '<button class="pill" data-jam="copy">Copy link</button>' +
@@ -414,6 +442,17 @@ const JAM_CONFIG = {
         : '<button class="primary" data-jam="confirm-start">Create Jam link</button>') +
       '</div>' +
       '</div>' +
+      (isInvite
+        ? ''
+        : '<div class="jam-card">' +
+          '<h2>Join with code or link</h2>' +
+          '<p>Paste a friend\x27s 6-character code or Jam link to stay inside this app.</p>' +
+          '<input type="text" id="jam-join-input" placeholder="e.g. K9M2P7 or paste link" autocomplete="off" autocapitalize="characters" />' +
+          '<div class="jam-actions">' +
+          '<button class="pill" data-jam="paste-join">Paste</button>' +
+          '<button class="primary" data-jam="join-by-code">Join</button>' +
+          '</div>' +
+          '</div>') +
       '</section>'
   }
 
@@ -454,6 +493,30 @@ const JAM_CONFIG = {
     if (action === 'clear-invite') { pendingJoinCode = ''; setUrlRoom(''); render(); return }
     if (action === 'leave') { await leaveRoom(true); return }
     if (action === 'copy') { await copyLink(); return }
+    if (action === 'copy-code') { await copyCode(); return }
+    if (action === 'paste-join') {
+      const inp = document.getElementById('jam-join-input')
+      try {
+        const text = await navigator.clipboard.readText()
+        if (inp) inp.value = text.trim()
+        const code = extractRoomCode(text)
+        if (code) notify('Ready to join ' + code.toUpperCase())
+      } catch {
+        inp?.focus()
+        notify('Long-press the box to paste.')
+      }
+      return
+    }
+    if (action === 'join-by-code') {
+      const raw = document.getElementById('jam-join-input')?.value || ''
+      const code = extractRoomCode(raw)
+      if (!code) return notify('Enter a valid Jam code or link.')
+      const nickInput = document.getElementById('jam-nick')
+      setNick(nickInput?.value || getNick() || 'Listener')
+      audio.muted = false
+      await joinRoom(code, false)
+      return
+    }
     if (action === 'native-share') {
       try { await navigator.share({ title: 'Join my relaxify Jam', url: roomLink() }) } catch {}
       return

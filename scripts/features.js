@@ -4,6 +4,12 @@
 const langs=['Telugu','Hindi','English','Tamil','Malayalam','Punjabi']
 const prefs=state.extras??={rules:[],dates:{},days:{},languages:langs.slice(0,5),lyrics:true,size:23,offset:{}}
 const add=(key,text,cls='pill')=>'<button type="button" class="'+cls+'" data-extra="'+esc(key)+'">'+esc(text)+'</button>'
+const uiPaths={
+ pencil:'<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
+ trash:'<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+}
+const uiIcon=k=>icons[k]?icon(k):'<svg aria-hidden="true" viewBox="0 0 24 24" class="'+esc(k)+'">'+(uiPaths[k]||'')+'</svg>'
+const addIcon=(key,ico,label,cls='round icon-act')=>'<button type="button" class="'+cls+'" data-extra="'+esc(key)+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+uiIcon(ico)+'</button>'
 const sec=(n,html,b='')=>'<section>'+title(n,b)+html+'</section>'
 const options=(pairs,value)=>pairs.map(([v,t])=>'<option value="'+esc(v)+'" '+(String(v)===String(value)?'selected':'')+'>'+esc(t)+'</option>').join('')
 const language=k=>String(songs[k]?.language||'Unknown').toLowerCase().replace(/^./,x=>x.toUpperCase())
@@ -137,7 +143,7 @@ function toolsForView(){
  }
  if(view==='recent')$('main header').insertAdjacentHTML('afterend',add('history','Clear history'))
  const playButton=$('main [data-a="playlist"]')
- if(playButton&&view!=='queue'&&list.filter(canPlay).length>1)playButton.insertAdjacentHTML('beforebegin',add('shuffleSet','Shuffle','active'))
+ if(playButton&&view!=='queue'&&list.filter(canPlay).length>1)playButton.insertAdjacentHTML('beforebegin',addIcon('shuffleSet','shuffle','Shuffle','round icon-act shuffle-btn'))
  if(view==='settings'){
   const panel=document.createElement('p')
   panel.className='usage'
@@ -268,11 +274,17 @@ menu=function(name,body){
  if($('dialog [data-a="sleep:60"]'))modal.insertAdjacentHTML('beforeend',btn('sleep:90','moon','90 minutes'))
 }
 function queueTools(){
- $('main header').insertAdjacentHTML('afterend',add('clearQueue','Keep current only')+add('saveSet','Save playlist'))
+ const hdr=$('main header')
+ const srch=hdr?.querySelector('[data-a="search"]')
+ const acts=addIcon('saveSet','list-plus','Save playlist')+addIcon('clearQueue','trash','Keep current only','round icon-act danger')
+ if(srch)srch.insertAdjacentHTML('beforebegin',acts)
+ else if(hdr)hdr.insertAdjacentHTML('beforeend',acts)
+ hdr?.classList.add('has-icons')
  main.querySelectorAll('.row').forEach((row,i)=>{
-  const controls=document.createElement('div');controls.className='sequence'
-  controls.innerHTML=(i?add('up:'+i,'Move up'):'')+(i<queue.length-1?add('down:'+i,'Move down'):'')+(queue[i]!==song?add('drop:'+i,'Remove'):'')
-  row.after(controls)
+  const controls=document.createElement('span');controls.className='row-seq'
+  controls.innerHTML=(i?addIcon('up:'+i,'arrow-up','Move up','seq-btn'):'')+(i<queue.length-1?addIcon('down:'+i,'arrow-down','Move down','seq-btn'):'')+(queue[i]!==song?addIcon('drop:'+i,'x','Remove from queue','seq-btn danger'):'')
+  const opt=row.querySelector('[data-a^="options:"]')
+  if(opt)opt.before(controls);else row.append(controls)
  })
 }
 function updateQueue(){qi=queue.indexOf(song);state.queue=queue;save();render()}
@@ -296,11 +308,17 @@ render=function(){
  if(state.lists[view]){
   const p=state.lists[view]
   if(p.items.length>1)main.querySelectorAll('.row').forEach((row,i)=>{
-   const controls=document.createElement('div');controls.className='sequence'
-   controls.innerHTML=(i?add('moveUp:'+i,'Move up'):'')+(i<p.items.length-1?add('moveDown:'+i,'Move down'):'')
-   row.after(controls)
+   const controls=document.createElement('span');controls.className='row-seq'
+   controls.innerHTML=(i?addIcon('moveUp:'+i,'arrow-up','Move up','seq-btn'):'')+(i<p.items.length-1?addIcon('moveDown:'+i,'arrow-down','Move down','seq-btn'):'')
+   const opt=row.querySelector('[data-a^="options:"]')
+   if(opt)opt.before(controls);else row.append(controls)
   })
-  $('main header').insertAdjacentHTML('afterend',add('rename','Rename')+add('deleteList','Delete playlist')+add('import:'+view,'Add track list'))
+  const hdr=$('main header')
+  const srch=hdr?.querySelector('[data-a="search"]')
+  const acts=addIcon('rename','pencil','Rename playlist')+addIcon('import:'+view,'list-plus','Add track list')+addIcon('deleteList','trash','Delete playlist','round icon-act danger')
+  if(srch)srch.insertAdjacentHTML('beforebegin',acts)
+  else if(hdr)hdr.insertAdjacentHTML('beforeend',acts)
+  hdr?.classList.add('has-icons')
   if(p.unmatched?.length)main.insertAdjacentHTML('beforeend',sec('Unavailable',p.unmatched.map(t=>'<p>'+esc(t.title)+' · '+esc(t.artist)+'</p>').join('')+add('repair','Match again')+add('catalogRepair','Search catalog for missing songs')))
  }
  toolsForView()

@@ -163,3 +163,73 @@ footer [data-a=full]{touch-action:pan-y}footer [data-a=full] img{-webkit-user-dr
   color: inherit;
   font: inherit;
 }
+
+/* Compact header action icons & truncated playlist title */
+main header.has-icons {
+  gap: 6px;
+}
+main header.has-icons h1.grow {
+  min-width: 0;
+  font-size: clamp(18px, 4.8vw, 24px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.icon-act {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.icon-act svg {
+  width: 17px;
+  height: 17px;
+}
+.icon-act.danger, .seq-btn.danger {
+  color: #fb7185;
+}
+.shuffle-btn {
+  margin-right: 6px;
+}
+/* Inline compact reorder icons inside song rows */
+.row-seq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.seq-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.58);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+.seq-btn:hover, .seq-btn:active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.seq-btn svg {
+  width: 15px;
+  height: 15px;
+}
+/* Fix raw blue link inside song options modal */
+dialog a.tile {
+  text-decoration: none;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}

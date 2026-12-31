@@ -497,19 +497,21 @@ const JAM_CONFIG = {
   }
 
   function injectLibraryTile() {
-    if (view !== 'library' || document.querySelector('[data-jam="open-page"]')) return
-    const sub = roomCode && channel ? (members.length || 1) + ' listening live' : 'Listen together'
-    const section = document.createElement('section')
-    section.innerHTML =
-      title('Listen together') +
-      '<div class="grid">' +
-      '<button class="tile" data-jam="open-page">' +
-      '<span class="art purple">' + icon('audio-lines') + '</span>' +
-      '<span class="grow"><b>Jam</b><small>' + esc(sub) + '</small></span>' +
-      icon('chevron-right') +
-      '</button>' +
-      '</div>'
-    main.appendChild(section)
+    if (view !== 'library') return
+    const hdr = document.querySelector('main header')
+    if (!hdr || hdr.querySelector('[data-jam="open-page"]')) return
+    const label = roomCode && channel ? 'Jam (' + (members.length || 1) + ' live)' : 'Jam'
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'round icon-act' + (roomCode && channel ? ' active' : '')
+    b.setAttribute('data-jam', 'open-page')
+    b.setAttribute('aria-label', label)
+    b.title = label
+    b.innerHTML = icon('audio-lines')
+    const plusBtn = hdr.querySelector('[data-a="new"]')
+    if (plusBtn) plusBtn.before(b)
+    else hdr.appendChild(b)
+    hdr.classList.add('has-icons')
   }
 
   // Audio listeners (additive — won't overwrite app.js or features.js handlers)

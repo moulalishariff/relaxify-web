@@ -98,7 +98,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-catalog]'))reme
 
 const dbOpen=indexedDB.open('relaxify-library',1)
 dbOpen.onupgradeneeded=()=>{for(let k of ['audio','art'])dbOpen.result.createObjectStore(k)}
-let db,view='home',list=[],song,queue=[],qi=0,query='',timer,toastTimer,expanded=false,lyricsFor,arts={},sleep=0,serial=0
+let db,view='home',list=[],song,queue=[],qi=0,query='',timer,toastTimer,expanded=false,lyricsFor,arts={},sleep=0,serial=0,navStack=[]
 let state=JSON.parse(localStorage.getItem('relaxify1')||'null')||{songs:{},likes:[],recent:[],lists:{},searches:[],repeat:0,shuffle:false,counts:{},blocked:[]}
 const songs=state.songs,all=()=>Object.keys(songs).reverse(),id=()=>crypto.randomUUID(),unique=a=>[...new Set(a)],fmt=n=>isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'0:00'
 function notify(t){let o=$('output');o.hidden=false;o.textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>o.hidden=true,3500)}
@@ -119,14 +119,15 @@ function art(k){
 function info(k){return art(k)+'<span class="grow"><b>'+esc(songs[k].title)+'</b><small>'+esc(songs[k].artist)+'</small></span>'}
 function rows(a){list=a;return a.map(k=>'<div class="row"><button class="grow '+(song===k?'active':'')+'" data-a="track:'+k+'">'+info(k)+'</button>'+btn('like:'+k,'heart','',state.likes.includes(k)?'active':'','Like '+songs[k].title)+btn('track:'+k,canPlay(k)?(song===k&&!audio.paused?'pause':'play'):'search','','',canPlay(k)?'Play or pause':'Search for song')+btn('options:'+k,'ellipsis','','','Song options')+'</div>').join('')||'<div class="empty">'+icon('file-music')+'<h3>Nothing here yet</h3><p>Find songs in Search.</p>'+btn('search','search','Search songs','primary')+'</div>'}
 const search=()=>btn('search','search','','round'),tabs={home:'Home',search:'Search',library:'Library',settings:'Settings'}
-function go(v){view=v;query='';full.hidden=true;modal.close();window.scrollTo(0,0);render();player()}
+function go(v,opts={}){if(!opts.back&&view!==v){navStack.push({view,query,scroll:window.scrollY,snap:opts.snap??null});if(navStack.length>30)navStack.shift()}if(opts.reset)navStack=[];view=v;query=opts.query??'';full.hidden=true;modal.close();if(opts.back&&opts.snap&&window._navRestore)window._navRestore(opts.snap);window.scrollTo(0,opts.scroll||0);render();player()}
+function goBack(){const prev=navStack.pop();if(prev)return go(prev.view,{back:true,query:prev.query,scroll:prev.scroll,snap:prev.snap});go('library',{back:true,reset:true})}
 function render(){
  $('nav').innerHTML=Object.keys(tabs).map(k=>btn(k,k==='home'?'house':k,tabs[k],view===k?'active':'')).join('')
  $('#side').innerHTML='<label>Playlists</label>'+btn('new','circle-plus','New playlist')+Object.entries(state.lists).map(([k,p])=>btn(k,'list-music',p.name)).join('')
  let grid='<div class="grid">'+tile('likes','heart','Liked songs',state.likes.length+' tracks')+tile('recent','list-music','Recently played',state.recent.length+' tracks','blue')+tile('all','file-music','All songs',all().length+' tracks','purple')+'</div>'
  let home=view==='home',lib=view==='library',p=state.lists[view]
  let name=tabs[view]||p?.name||({all:'All songs',likes:'Liked songs',recent:'Recently played',mix:'Daily mix',queue:'Queue',dna:'Music DNA'})[view]||view.slice(7)
- let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('library','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib?btn('new','plus','','round','New playlist'):view==='search'?'':search())+'</header>'
+ let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('back','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib?btn('new','plus','','round','New playlist'):view==='search'?'':search())+'</header>'
  let body=''
  if(home||lib){
  let hero='<div class="hero"><div><label>RELAXIFY • DISCOVER</label><h2>'+(all().length?'Back to<br>your sound.':'Find your<br>next song.')+'</h2>'+(all().some(canPlay)?btn('playall','play','Play library','primary'):btn('search','search','Search songs','primary'))+'</div></div>'
@@ -321,7 +322,8 @@ document.onclick=e=>{
  case 'populate':menu('Add songs',all().filter(i=>!state.lists[k].items.includes(i)).map(i=>btn('put:'+k+':'+i,'plus',songs[i].title)).join('')||btn('search','search','Search songs'));break
  case 'put':{let p=state.lists[args[0]];p.items=unique([...p.items,args[1]]);save();render();notify('Added to '+p.name);break}
  case 'new':menu('New playlist','<form><input placeholder="Playlist name" required maxlength="80"><button type="submit" class="primary">Create playlist</button></form>');$('dialog form').onsubmit=e=>{e.preventDefault();let name=$('dialog input').value.trim();if(!name)return;let i=id();state.lists[i]={name,items:k?[k]:[]};save();go(i)};break
- default:go(a);if(a==='search')$('#query').focus()
+ case 'back':goBack();break
+default:go(a,tabs[a]?{reset:true}:{});if(a==='search')$('#query').focus()
  }}
 dbOpen.onsuccess=async()=>{db=dbOpen.result;await Promise.all(all().map(async k=>{let pic=await storage('art',k);if(pic)arts[k]=URL.createObjectURL(pic)}));render();if(state.current&&canPlay(state.current))play(state.current,state.queue,true)}
 dbOpen.onerror=()=>notify('Allow browser storage to use your music library.')

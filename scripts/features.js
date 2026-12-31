@@ -241,7 +241,8 @@ function library(){
  sec('Daily mixes',[...mixes()].map(([n,keys])=>'<button class="row mixrow" data-extra="mix:'+esc(n)+'">'+art(keys[0])+'<b class="grow">'+esc(n)+' Mix</b>'+keys.length+icon('chevron-right')+'</button>').join('')||'<p>Your language mixes grow as you listen.</p>')+
  add('import','Import playlist')+add('local','Offline music')
 }
-function openSet(name,keys,album=false){albumKeys=album?keys:null;collection={name,keys};go('collection')}
+window._navRestore=s=>{collection=s.collection;albumKeys=s.albumKeys;artistPanel=s.artistPanel;artistName=s.artistName}
+function openSet(name,keys,album=false){const snap={collection,albumKeys,artistPanel,artistName};albumKeys=album?keys:null;collection={name,keys};go('collection',{snap})}
 function showSet(name,keys,actions=''){
  $('main h1').textContent=name
  main.querySelectorAll(':scope > :not(header)').forEach(x=>x.remove())
@@ -579,7 +580,7 @@ searchSongs=function(records,out,append=false){
 let artistToken=0,artistSet=[],artistPanel,artistName
 async function artistPage(key){
  const name=artistNames.get(key),token=++artistToken
- artistPanel=null;artistName=name;remember();go('artistPage')
+ const snap={collection,albumKeys,artistPanel,artistName};artistPanel=null;artistName=name;remember();go('artistPage',{snap})
  $('main h1').textContent=name
  main.replaceChildren($('main header'))
  const panel=artistPanel=document.createElement('section');main.append(panel)

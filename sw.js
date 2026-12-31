@@ -10,6 +10,7 @@ const shell = [
   "/scripts/app.js",
   "/scripts/updates.js",
   "/scripts/features.js",
+  "/scripts/jam.js",
   "/styles/style.css",
   "/styles/features.css",
 ];

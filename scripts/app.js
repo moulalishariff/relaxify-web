@@ -68,7 +68,7 @@ function discover(){
  const home=view==='home',term=home?region+' songs':query.trim()
  const box=$('#catalog')
  if(!box)return
- box.innerHTML=title(home?'Discover music':'JioSaavn')+(home?'<div class="filters">'+['Hindi','Telugu','English','Tamil','Malayalam','Punjabi'].map(x=>btn('region:'+x,'',x,'pill '+(region===x?'active':''))).join('')+'</div>':'')+'<div class="matches"></div>'
+ box.innerHTML=title(home?'Discover music':'Songs')+(home?'<div class="filters">'+['Hindi','Telugu','English','Tamil','Malayalam','Punjabi'].map(x=>btn('region:'+x,'',x,'pill '+(region===x?'active':''))).join('')+'</div>':'')+'<div class="matches"></div>'
  const out=box.querySelector('.matches')
  function show(records){out.innerHTML=records.length?'<div class="catalog '+(home?'':'vertical')+'">'+records.map(release).join('')+'</div>':'<p>No catalog matches. Try another title or artist.</p>'
  if(!home&&records.length===20)out.insertAdjacentHTML('beforeend','<button class="pill" data-extra="moreResults:1">Load more</button>')
@@ -143,7 +143,7 @@ function render(){
 function day(k){return Math.sin(parseInt(k.slice(0,6),16)+Math.floor(Date.now()/86400000))}
 function results(){let q=norm(query),a=all().filter(k=>[songs[k].title,songs[k].artist,songs[k].album].some(x=>norm(x).includes(q)))
  let artists=unique(a.flatMap(k=>songs[k].artist.split(/, */))).filter(n=>norm(n).includes(q)).slice(0,5)
- $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join(''):'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
+ $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?'<section class="libraryArtists">'+title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join('')+'</section>':'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
 function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches.filter(x=>norm(x)!==norm(query))]).slice(0,7);save()}}
 let url,playRelated,relatedPending
 let pendingActions=0
@@ -160,7 +160,6 @@ async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
    audio.pause();if(url)URL.revokeObjectURL(url)
    src=url=URL.createObjectURL(blob)
   }else{
-   notify('Loading stream…')
    const streamUrl=await resolveStream(songs[k].sourceId,restore)
    if(token!==serial)return
    audio.pause();if(url){URL.revokeObjectURL(url);url=''}
@@ -307,7 +306,7 @@ document.onclick=e=>{
  case 'clear':state.searches=[];save();results();break
  case 'query':query=k;$('#query').value=k;results();break
  case 'artist':remember();go(a);break
- case 'options':menu(s.title,btn('append:'+k,'list-plus','Add to playlist')+(canPlay(k)?btn('nextup:'+k,'skip-forward','Play next'):'')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(state.lists[view]?btn('remove:'+k,'x','Remove from playlist'):'')+(safeLink(s.link)?'<a class="tile" target="_blank" rel="noopener noreferrer" href="'+esc(s.link)+'">Open in JioSaavn ↗</a>':'')+btn('artist:'+s.artist.split(',')[0],'list-music',s.artist.split(',')[0]));break
+ case 'options':menu(s.title,btn('append:'+k,'list-plus','Add to playlist')+(canPlay(k)?btn('nextup:'+k,'skip-forward','Play next'):'')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(state.lists[view]?btn('remove:'+k,'x','Remove from playlist'):'')+(safeLink(s.link)?'<a class="tile" target="_blank" rel="noopener noreferrer" href="'+esc(s.link)+'">Official page ↗</a>':'')+btn('artist:'+s.artist.split(',')[0],'list-music',s.artist.split(',')[0]));break
  case 'remove':state.lists[view].items=state.lists[view].items.filter(x=>x!==k);save();render();break
  case 'block':state.blocked=state.blocked.includes(k)?state.blocked.filter(x=>x!==k):[...state.blocked,k];save();render();break
  case 'nextup':if(!canPlay(k)||song===k)break;if(!song){play(k,[k]);break}queue=queue.filter(x=>x!==k);qi=queue.indexOf(song);queue.splice(qi+1,0,k);navigation.future=[k];state.queue=queue;save();render();notify('Added next');break

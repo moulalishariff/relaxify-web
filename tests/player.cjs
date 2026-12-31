@@ -50,6 +50,16 @@ const { chromium } = require("playwright-core"),
         album: { name: "Test album" },
         artists: { primary: [{ name: "Tester" }] },
       }));
+      if (url.pathname.endsWith("/search/albums") && url.searchParams.get("query")==="Orange")
+        return r.fulfill({json:{data:{results:[{id:"1041693",name:"Orange",language:"telugu",year:2010}]}}});
+      if (url.pathname.endsWith("/albums") && url.searchParams.has("id"))
+        return r.fulfill({json:{data:{name:"Orange",songs:items.slice(0,7)}}});
+      if (url.pathname.endsWith("/artists/123/songs")) {
+        const songs=["Baarishein","Baarishien","Baarishein (Acoustic)","Alag Aasman","Alag Aasmaan","Rain 2","Rain 3","Wrong artist"].map((name,i)=>({
+          ...items[i], name, artists:{primary:[{id:i===7?"999":"123",name:"Tester"}]}
+        }));
+        return r.fulfill({json:{data:{songs,total:songs.length}}});
+      }
       const data = url.pathname.endsWith("/artists")
         ? { results: [{ id: "123", name: "Tester" }] }
         : {
@@ -144,11 +154,20 @@ const { chromium } = require("playwright-core"),
     await page.click("[data-a=home]");
     await page.waitForSelector(".suggest[data-a=demo]");
     await page.click("[data-a=search]");
+    await page.fill("#query", "Orange");
+    await page.click('[data-extra="soundtrack:1041693"]');
+    await page.waitForSelector('[data-a=playlist]');
+    assert.equal(await page.evaluate(()=>list.length),7);
+    await page.click("[data-a=search]");
     await page.fill("#query", "tester");
     await page.click('[data-extra="moreResults:1"]');
     await page.waitForSelector("text=End of available results");
     await page.click('[data-extra="artist:123"]');
     assert.equal(await page.locator("#files,[data-a=files]").count(),0);
+    await page.waitForSelector(".artistrows b");
+    assert.deepEqual(await page.locator(".artistrows b").allTextContents(),
+      ["Baarishein","Alag Aasman","Rain 2","Rain 3"]);
+    console.log("PASS album search, artist credits and variant grouping");
     await page.click('[data-extra^="recordOptions:"]');
     await page.waitForSelector('dialog[open] [data-extra="record:t0"]');
     await page.click('[data-a=dismiss]');

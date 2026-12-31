@@ -277,7 +277,27 @@ audio.ontimeupdate=()=>{
 }
 audio.onerror=()=>notify('Stream expired or unavailable. Tap again to retry.')
 document.addEventListener('input',e=>{if(e.target.type==='range'&&isFinite(audio.duration))audio.currentTime=audio.duration*e.target.value/1000})
-if('mediaSession'in navigator)for(let [key,handler]of Object.entries({play:()=>audio.play(),pause:()=>audio.pause(),nexttrack:()=>step(1),previoustrack:()=>step(-1),seekto:e=>{if(Number.isFinite(e.seekTime))audio.currentTime=e.seekTime}}))try{navigator.mediaSession.setActionHandler(key,handler)}catch{}
+if(navigator.mediaSession){
+ // iOS can reset Now Playing controls when a new audio source starts.
+ // Keep timeline scrubbing, but give the two skip buttons to the queue.
+ const actions={
+  seekbackward:null,
+  seekforward:null,
+  play:()=>audio.play(),
+  pause:()=>audio.pause(),
+  seekto:e=>{if(Number.isFinite(e.seekTime))audio.currentTime=e.seekTime},
+  previoustrack:()=>step(-1),
+  nexttrack:()=>step(1)
+ }
+ const bindControls=()=>{
+  for(const [action,handler] of Object.entries(actions)){
+   try{navigator.mediaSession.setActionHandler(action,handler)}
+   catch{} // Unsupported actions must not block the remaining controls.
+  }
+ }
+ bindControls()
+ audio.addEventListener('playing',bindControls)
+}
 function menu(name,body){modal.innerHTML=title(name,btn('dismiss','x'))+body;if(!modal.open)modal.showModal()}
 $('#lrc').onchange=async e=>{let k=lyricsFor,f=e.target.files[0];if(!f)return;let text=await f.text();e.target.value=''
  let lines=text.split(/\r?\n/).flatMap(line=>[...line.matchAll(/\[(\d+):([\d.]+)\]/g)].map(m=>({time:+m[1]*60+parseFloat(m[2]),text:line.replace(/\[[^\]]+\]/g,'').trim()}))).sort((a,b)=>a.time-b.time)

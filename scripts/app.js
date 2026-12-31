@@ -127,7 +127,7 @@ function render(){
  let grid='<div class="grid">'+tile('likes','heart','Liked songs',state.likes.length+' tracks')+tile('recent','list-music','Recently played',state.recent.length+' tracks','blue')+tile('all','file-music','All songs',all().length+' tracks','purple')+'</div>'
  let home=view==='home',lib=view==='library',p=state.lists[view]
  let name=tabs[view]||p?.name||({all:'All songs',likes:'Liked songs',recent:'Recently played',mix:'Daily mix',queue:'Queue',dna:'Music DNA'})[view]||view.slice(7)
- let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('back','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib?btn('new','plus','','round','New playlist'):view==='search'?'':search())+'</header>'
+ let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('back','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib||view==='search'?'':search())+'</header>'
  let body=''
  if(home||lib){
  let hero='<div class="hero"><div><label>RELAXIFY • DISCOVER</label><h2>'+(all().length?'Back to<br>your sound.':'Find your<br>next song.')+'</h2>'+(all().some(canPlay)?btn('playall','play','Play library','primary'):btn('search','search','Search songs','primary'))+'</div></div>'

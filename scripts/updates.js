@@ -32,7 +32,7 @@
       location.reload();
     }, 3000);
   }
-  for (const selector of ["#files", "#backup", "#lrc"]) {
+  for (const selector of ["#backup", "#lrc"]) {
     const input = document.querySelector(selector),
       handler = input.onchange;
     input.onchange = async function (event) {

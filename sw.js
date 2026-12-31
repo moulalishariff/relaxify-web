@@ -7,7 +7,6 @@ const shell = [
   "/assets/images/cat.svg",
   "/assets/images/scene.svg",
   "/vendor/icons.js",
-  "/vendor/tags.js",
   "/scripts/app.js",
   "/scripts/updates.js",
   "/scripts/features.js",

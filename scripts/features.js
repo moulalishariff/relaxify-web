@@ -288,7 +288,7 @@ render=function(){
  if(view==='dna'){
   const header=$('main header');main.replaceChildren(header);main.insertAdjacentHTML('beforeend',dna())
  }
- if(view==='collection'&&collection)showSet(collection.name,collection.keys,add('saveSet','Save playlist')+(collection.name==='Offline music'?btn('files','plus','Add music','primary'):''))
+ if(view==='collection'&&collection)showSet(collection.name,collection.keys,add('saveSet','Save playlist'))
  if(view.startsWith('rule:')){
   const r=prefs.rules.find(x=>x.id===view.slice(5))
   if(r)showSet(r.name,ruleItems(r),add('smart:'+r.id,'Edit')+add('removeRule:'+r.id,'Delete rule')+add('saveSet','Save copy'))
@@ -381,6 +381,7 @@ async function metadata(path,params){
  const response=await fetch(API_BASE+'/api/'+path+'?'+new URLSearchParams(params),{credentials:'omit',signal:AbortSignal.timeout(9500)})
  if(!response.ok)throw Error('Catalog unavailable')
  const result=(await response.json()).data
+ indexStreams(result?.songs||result?.results)
  if(!result)throw Error('Empty response')
  return result
 }
@@ -389,11 +390,51 @@ function record(x){
  const t={title:cleanName(x.name),artist:cleanName(x.artists?.primary?.map(a=>a.name).join(', ')||x.artists?.all?.map(a=>a.name).join(', ')),album:cleanName(x.album?.name),duration:+x.duration||0,language:String(x.language||''),cover:httpsOnly(x.image?.at(-1)?.url),permalink:safeLink(x.url)?x.url:'',id:String(x.id),provider:'Catalog',rank:Number(x.playCount)||0}
  catalogData.set(t.id,t);return t
 }
+// Artist playlists saved by earlier web builds already carry catalog IDs.
+for(const t of Object.values(songs)){
+ if(t.provider==='Catalog'&&!t.local&&/^[\w-]+$/.test(t.sourceId||''))t.provider='JioSaavn'
+}
 function catalogKey(t){
- const k=all().find(k=>songs[k].sourceId===t.id)||addMeta(t)
- if(t.permalink)songs[k].link=t.permalink
- if(t.duration)songs[k].duration=t.duration
+ const k=all().find(i=>songs[i].sourceId===t.id)||match(t)||id()
+ if(!songs[k]?.local&&!isSaavn(songs[k])){
+  songs[k]={...songs[k],...t,sourceId:t.id,provider:'JioSaavn',link:t.permalink||t.link||''}
+ }
  return k
+}
+const recordingKey=t=>titleKey(t.title.split(/\s*(?:\||\(|\[| - | feat\.? | ft\.? )/i)[0])
+const filmName=t=>t.title.match(/\bfrom\s+["']([^"']+)/i)?.[1]||''
+const film=t=>norm(filmName(t))
+playRelated=async t=>{
+ remember()
+ const key=catalogKey(t)
+ if(key===song&&!audio.paused){full.hidden=false;player();return}
+ const artist=t.artist.split(',')[0].trim(),movie=film(t)
+ const start=play(key,[key],false,'',true)
+ const job=relatedPending={serial,advance:false}
+ try{
+  const requests=[artist,filmName(t)].filter(Boolean).map(query=>metadata('search/songs',{query,page:0,limit:24}).then(d=>d.results.map(record).filter(Boolean)).catch(()=>[]))
+  const [results]=await Promise.all([Promise.all(requests),start])
+  if(job.serial!==serial||song!==key||queue.length!==1)return
+  const blocked=new Set(state.blocked.map(i=>songs[i]).filter(Boolean).map(recordingKey))
+  const seen=new Set([recordingKey(t),...blocked])
+  const saved=new Map(all().filter(canPlay).map(i=>[songs[i],i]))
+  for(const candidate of [...results.flat(),...saved.keys()]){
+   const name=recordingKey(candidate)
+   if(!name||seen.has(name))continue
+   const sameArtist=artist&&candidate.artist.split(',').some(a=>norm(a)===norm(artist))
+   if(!sameArtist&&!(movie&&(film(candidate)===movie||norm(candidate.album)===movie)))continue
+   const i=candidate.provider==='Catalog'?catalogKey(candidate):saved.get(candidate)
+   if(i&&canPlay(i)&&!queue.includes(i)){queue.push(i);seen.add(name)}
+   if(queue.length>=25)break
+  }
+  state.queue=queue;save()
+  if(view==='queue')render()
+ }finally{
+  if(relatedPending===job){
+   relatedPending=null
+   if(job.advance&&job.serial===serial&&song===key)step(1)
+  }
+ }
 }
 const titleKey=t=>norm(t.replace(/\s*(?:\(?from\s+["']|\|\s*official).*$/i,''))
 function distinct(items){
@@ -484,7 +525,7 @@ async function artistPage(key){
  if(!panel.isConnected||artistToken!==token)return
  artistSet=distinct(a)
  panel.innerHTML=title(artistSet.length+' unique tracks',artistSet.length?add('saveArtist','Save playlist','active'):'')+
- (!completed?add('artist:'+key,'Incomplete · Retry'):'')+'<div class="artistrows">'+artistSet.map(t=>'<button class="row mixrow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" alt="" class="art" src="'+esc(t.cover||'/assets/images/icon.png')+'"><span class="grow"><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></span>'+icon('ellipsis')+'</button>').join('')+'</div>'
+ (!completed?add('artist:'+key,'Incomplete · Retry'):'')+'<div class="artistrows">'+artistSet.map(t=>'<div class="row"><button class="grow mixrow" data-extra="record:'+esc(t.id)+'"><img loading="lazy" alt="" class="art" src="'+esc(t.cover||'/assets/images/icon.png')+'"><span class="grow"><b>'+esc(t.title)+'</b><small>'+esc(t.artist)+'</small></span>'+icon('play')+'</button>'+'<button data-extra="recordOptions:'+esc(t.id)+'" aria-label="Song options">'+icon('ellipsis')+'</button>'+'</div>').join('')+'</div>'
  artistControls(panel)
 }
 
@@ -631,7 +672,7 @@ function askName(name,value,callback){
  menu(name,'<form><input required maxlength="100" aria-label="Playlist name" value="'+esc(value)+'"><button class="primary">Save</button></form>')
  $('dialog form').onsubmit=e=>{e.preventDefault();const text=$('dialog input').value.trim();if(text){modal.close();callback(text)}}
 }
-async function act(action,k){
+async function act(action,k,recordID){
  switch(action){
  case 'earlier':periodOffset--;render();break
  case 'later':periodOffset=Math.min(0,periodOffset+1);render();break
@@ -686,8 +727,16 @@ async function act(action,k){
  case 'clearQueue':queue=song?[song]:[];updateQueue();break
  case 'drop':if(queue[+k]!==song)queue.splice(+k,1);updateQueue();break
  case 'up':case 'down':{const i=+k,j=i+(action==='up'?-1:1);if(queue[j])[queue[i],queue[j]]=[queue[j],queue[i]];updateQueue();break}
- case 'details':menu(songs[k].title,btn('append:'+k,'list-plus','Add to playlist')+btn('like:'+k,'heart',state.likes.includes(k)?'Unlike':'Like')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(safeLink(songs[k].link)?'<a class="tile" href="'+esc(songs[k].link)+'" rel="noopener noreferrer" target="_blank">Official page ↗</a>':''));break
- case 'record':{const i=catalogKey(catalogData.get(k));save();return act('details',i)}
+ case 'details':menu(songs[k].title,add('record:'+recordID,'Play','primary')+btn('append:'+k,'list-plus','Add to playlist')+btn('like:'+k,'heart',state.likes.includes(k)?'Unlike':'Like')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(safeLink(songs[k].link)?'<a class="tile" href="'+esc(songs[k].link)+'" rel="noopener noreferrer" target="_blank">Official page ↗</a>':''));break
+ case 'record':{
+  const t=catalogData.get(k)
+  if(!t)return
+  if(view!=='artistPage')return playRelated(t)
+  const keys=unique(artistSet.map(catalogKey)),i=catalogKey(t)
+  if(song===i&&!audio.paused){rebindCurrent(keys);full.hidden=false;player();return}
+  return play(i,keys,false,'',true)
+ }
+ case 'recordOptions':{const i=catalogKey(catalogData.get(k));save();return act('details',i,k)}
  case 'artist':return artistPage(k)
  case 'saveArtist':{const tracks=artistSet.slice();return askName('Save artist playlist',$('main h1').textContent,n=>saveList(n,tracks.map(catalogKey)))}
  case 'by':{const a=credits(k)[0];openSet(a,all().filter(i=>credits(i).includes(a)));break}

@@ -105,16 +105,6 @@ function storage(table,key,value){return new Promise((ok,no)=>{let tx=db.transac
 function norm(t){return String(t||'').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu,'')}
 function match(t){return all().find(k=>norm(songs[k].title)===norm(t.title)&&norm(songs[k].artist)===norm(t.artist))}
 function addMeta(t){let k=match(t)||id();if(!songs[k])songs[k]={sourceId:String(t.id||k),provider:String(t.provider||''),title:String(t.title||'Untitled'),artist:String(t.artist||'Unknown artist'),album:String(t.album||''),language:String(t.language||''),cover:String(t.cover||t.thumbnailURL||'')};return k}
-async function addFile(f){
- let tags=await new Promise(ok=>{let done=t=>ok(t||{});try{jsmediatags.read(f,{onSuccess:r=>done(r.tags),onError:()=>done()})}catch{done()}})
- let parts=f.name.replace(/\.[^.]+$/,'').split(' - '),t={title:tags.title||parts.pop(),artist:tags.artist||parts.join(' - ')||'Unknown artist',album:tags.album||''}
- let k=match(t)||id()
- await storage('audio',k,f)
- songs[k]={...songs[k],...t,local:true}
- if(tags.picture){let pic=new Blob([new Uint8Array(tags.picture.data)],{type:tags.picture.format});await storage('art',k,pic);arts[k]=URL.createObjectURL(pic)}
- save()
-}
-$('#files').onchange=async e=>{let fs=[...e.target.files];e.target.value='';let n=0;for(let f of fs){try{notify('Adding '+f.name);await addFile(f);n++}catch{break}}notify(n+' of '+fs.length+' added to this browser');go('all')}
 $('#backup').onchange=async e=>{try{let b=JSON.parse(await e.target.files[0].text());if(b.version!==1||!Array.isArray(b.playlists))throw Error()
  state.likes=unique([...state.likes,...b.favorites.map(addMeta)]);state.recent=unique([...state.recent,...b.history.map(addMeta)])
  for(let p of b.playlists){let key=Object.keys(state.lists).find(k=>state.lists[k].name===p.name)||id();state.lists[key]={...state.lists[key],name:String(p.name),items:unique([...(state.lists[key]?.items||[]),...p.songs.map(addMeta)])}}
@@ -124,8 +114,8 @@ function art(k){
  return src?'<img alt="" class="art" src="'+esc(src)+'">':'<span class="art" style="background:hsl('+parseInt(k.slice(0,3),16)%360+' 43% 39%)">'+icon('audio-lines')+'</span>'
 }
 function info(k){return art(k)+'<span class="grow"><b>'+esc(songs[k].title)+'</b><small>'+esc(songs[k].artist)+'</small></span>'}
-function rows(a){list=a;return a.map(k=>'<div class="row"><button class="grow '+(song===k?'active':'')+'" data-a="track:'+k+'">'+info(k)+'</button>'+btn('like:'+k,'heart','',state.likes.includes(k)?'active':'','Like '+songs[k].title)+btn('track:'+k,canPlay(k)?(song===k&&!audio.paused?'pause':'play'):'folder-open','','',canPlay(k)?'Play or pause':'Add matching file')+btn('options:'+k,'ellipsis','','','Song options')+'</div>').join('')||'<div class="empty">'+icon('file-music')+'<h3>Nothing here yet</h3><p>Add songs from your device or stream from Discover.</p>'+btn('files','plus','Add music','primary')+'</div>'}
-const add=()=>btn('files','plus','Add music','primary'),search=()=>btn('search','search','','round'),tabs={home:'Home',search:'Search',library:'Library',settings:'Settings'}
+function rows(a){list=a;return a.map(k=>'<div class="row"><button class="grow '+(song===k?'active':'')+'" data-a="track:'+k+'">'+info(k)+'</button>'+btn('like:'+k,'heart','',state.likes.includes(k)?'active':'','Like '+songs[k].title)+btn('track:'+k,canPlay(k)?(song===k&&!audio.paused?'pause':'play'):'search','','',canPlay(k)?'Play or pause':'Search for song')+btn('options:'+k,'ellipsis','','','Song options')+'</div>').join('')||'<div class="empty">'+icon('file-music')+'<h3>Nothing here yet</h3><p>Find songs in Search.</p>'+btn('search','search','Search songs','primary')+'</div>'}
+const search=()=>btn('search','search','','round'),tabs={home:'Home',search:'Search',library:'Library',settings:'Settings'}
 function go(v){view=v;query='';full.hidden=true;modal.close();window.scrollTo(0,0);render();player()}
 function render(){
  $('nav').innerHTML=Object.keys(tabs).map(k=>btn(k,k==='home'?'house':k,tabs[k],view===k?'active':'')).join('')
@@ -133,18 +123,18 @@ function render(){
  let grid='<div class="grid">'+tile('likes','heart','Liked songs',state.likes.length+' tracks')+tile('recent','list-music','Recently played',state.recent.length+' tracks','blue')+tile('all','file-music','All songs',all().length+' tracks','purple')+'</div>'
  let home=view==='home',lib=view==='library',p=state.lists[view]
  let name=tabs[view]||p?.name||({all:'All songs',likes:'Liked songs',recent:'Recently played',mix:'Daily mix',queue:'Queue',dna:'Music DNA'})[view]||view.slice(7)
- let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('library','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib?btn('new','plus','','round','New playlist'):view==='search'?add():search())+'</header>'
+ let header='<header>'+(home?'<div><strong>relaxify.</strong><p>Discover music</p></div>':(tabs[view]?'':btn('library','chevron-left','','round','Back'))+'<h1 class="grow">'+esc(name)+'</h1>')+(lib?btn('new','plus','','round','New playlist'):view==='search'?'':search())+'</header>'
  let body=''
  if(home||lib){
  let hero='<div class="hero"><div><label>RELAXIFY • DISCOVER</label><h2>'+(all().length?'Back to<br>your sound.':'Find your<br>next song.')+'</h2>'+(all().some(canPlay)?btn('playall','play','Play library','primary'):btn('search','search','Search songs','primary'))+'</div></div>'
  body=(home?hero+'<section id="catalog"></section><section>'+title('Your library',btn('library','','View all','active')):'')+grid+(home?'</section>':'')
  if(home)body+='<section>'+title('Recently played',state.recent.length?btn('recent','','View all','active'):'')+(state.recent.length?rows(state.recent.slice(0,6)):'<div class="empty">'+icon('audio-lines')+'<h3>Your listening history starts here</h3><p>Play a song to see it here, or bring over your saved playlists.</p>'+btn('backup','import','Import library','pill')+'</div>')+'</section>'
- else body+='<section>'+title('Playlists',btn('new','plus','New','active'))+'<div class="grid">'+Object.entries(state.lists).map(([k,p])=>tile(k,'list-music',p.name,p.items.length+' tracks','purple')).join('')+tile('backup','import','Import library','relaxify JSON backup','blue')+'</div></section><section>'+title('Made for you')+'<div class="grid">'+tile('mix','shuffle','Daily mix','From listening history')+tile('dna','audio-lines','Music DNA','Your most played','blue')+'</div></section><section>'+add()+'</section>'
+ else body+='<section>'+title('Playlists',btn('new','plus','New','active'))+'<div class="grid">'+Object.entries(state.lists).map(([k,p])=>tile(k,'list-music',p.name,p.items.length+' tracks','purple')).join('')+tile('backup','import','Import library','relaxify JSON backup','blue')+'</div></section><section>'+title('Made for you')+'<div class="grid">'+tile('mix','shuffle','Daily mix','From listening history')+tile('dna','audio-lines','Music DNA','Your most played','blue')+'</div></section>'
  }else if(view==='search')body='<input type="search" aria-label="Search library" placeholder="Song, album or artist" id="query" value="'+esc(query)+'"><div id="results"></div>'
- else if(view==='settings')body=title('Music & streaming')+'<p>Stream directly from your hosted API over HTTPS, or keep local audio files in this browser. Clearing website data removes your local library. JSON backups contain playlists and track details only.</p><section class="grid">'+tile('files','plus','Add music','Select local audio')+tile('backup','import','Import library','Merge a JSON backup','purple')+tile('export','download','Export library','Save track lists','blue')+'</section><section>'+title('Playback')+btn('timer','timer',sleep?'Cancel sleep timer':'Sleep timer','pill')+'<p>Start playback before switching apps or locking the screen. Background controls depend on your browser and device.</p></section><section>'+title('Offline')+'<p>Open this website once online, then add it to your Home Screen. Locally added tracks are available offline while browser storage is retained.</p></section>'
+ else if(view==='settings')body=title('Music & streaming')+'<p>Stream directly from your hosted API over HTTPS. Clearing website data removes your local library. JSON backups contain playlists and track details only.</p><section class="grid">'+tile('backup','import','Import library','Merge a JSON backup','purple')+tile('export','download','Export library','Save track lists','blue')+'</section><section>'+title('Playback')+btn('timer','timer',sleep?'Cancel sleep timer':'Sleep timer','pill')+'<p>Start playback before switching apps or locking the screen. Background controls depend on your browser and device.</p></section><section>'+title('Offline')+'<p>Open this website once online, then add it to your Home Screen. Previously saved offline tracks remain available while browser storage is retained.</p></section>'
  else{
  let a=p?.items||({likes:state.likes,recent:state.recent,all:all(),queue,dna:state.recent.slice().sort((a,b)=>state.counts[b]-state.counts[a]),mix:state.recent.filter(k=>!state.blocked.includes(k)).sort((a,b)=>day(a)-day(b))})[view]||all().filter(k=>songs[k].artist.toLowerCase().split(/, */).includes(view.slice(7).toLowerCase()))
- body=title(a.length+' tracks',a.some(canPlay)?btn('playlist','play','Play all','primary'):add())+(p?btn('populate:'+view,'plus','Add songs','active'):'')+(a.some(k=>!canPlay(k))?'<p>Folder icons need matching audio files from your device.</p>':'')+rows(a)
+ body=title(a.length+' tracks',a.some(canPlay)?btn('playlist','play','Play all','primary'):'')+(p?btn('populate:'+view,'plus','Add songs','active'):'')+(a.some(k=>!canPlay(k))?'<p>Tap an unavailable song to search for it.</p>':'')+rows(a)
  }
  main.innerHTML=header+body
  if(home)discover()
@@ -155,11 +145,11 @@ function results(){let q=norm(query),a=all().filter(k=>[songs[k].title,songs[k].
  let artists=unique(a.flatMap(k=>songs[k].artist.split(/, */))).filter(n=>norm(n).includes(q)).slice(0,5)
  $('#results').innerHTML=q?'<section id="catalog"></section>'+(artists.length?title('Artists')+artists.map(n=>btn('artist:'+n,'list-music',n,'pill')).join(''):'')+'<section>'+title('Your library')+(a.length?rows(a):'')+'</section>':title('Recent searches',btn('clear','','Clear','active'))+state.searches.map(q=>btn('query:'+q,'search',q,'pill')).join('')+'<section>'+title('All songs')+rows(all())+'</section>';if(q)discover()}
 function remember(){if(query.trim()){state.searches=unique([query.trim(),...state.searches.filter(x=>norm(x)!==norm(query))]).slice(0,7);save()}}
-let url
+let url,playRelated,relatedPending
 let pendingActions=0
 async function play(...args){pendingActions++;try{return await startTrack(...args)}finally{pendingActions--}}
 async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
- if(!canPlay(k))return notify('Add a playable audio file first.')
+ if(!canPlay(k))return notify('This track is unavailable.')
  let token=++serial
  try{
   let src=''
@@ -226,6 +216,7 @@ function step(n,end=false){
   }
   target=choices[Math.floor(Math.random()*choices.length)]
  }else if(!target)target=queue[qi+1]||(state.repeat===1?queue[0]:null)
+ if(!target&&n>0&&relatedPending?.serial===serial){relatedPending.advance=true;return}
  if(!target){if(!end)notify('End of queue');player();return}
  play(target,queue,false,n<0?'back':'forward')
 }
@@ -233,9 +224,9 @@ function fromCollection(){
  return !!state.lists[view]||view.startsWith('rule:')||view.startsWith('artist:')||
   ['collection','mix','likes','recent','all','dna'].includes(view)
 }
-function rebindCurrent(){
- if(!fromCollection())return
- const items=unique(list.filter(canPlay))
+function rebindCurrent(source){
+ if(!source&&!fromCollection())return
+ const items=unique((source||list).filter(canPlay))
  if(!items.includes(song))return
  if(!navigation.bounded||items.length!==queue.length||items.some((k,i)=>queue[i]!==k)){
   queue=items;qi=items.indexOf(song);state.queue=items
@@ -243,7 +234,7 @@ function rebindCurrent(){
  }
 }
 function toggle(){if(audio.paused)audio.play().catch(()=>notify('Playback unavailable. Try again.'));else audio.pause()}
-function bar(){return '<div class="track"><img src="/assets/images/cat.svg" alt=""><input aria-label="Playback position" type="range" min="0" max="1000" value="0"></div>'}
+function bar(){return '<div class="track"><svg class="timeline-cat" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 53"><path d="M22 39Q-2 36 9 20" stroke="#fff1df" stroke-width="7" fill="none" stroke-linecap="round"/><g fill="#fff5e8"><ellipse cx="35" cy="35" rx="20" ry="10"/><rect x="20" y="37" width="8" height="14" rx="4"/><rect x="43" y="37" width="8" height="14" rx="4"/><path d="M35 20L36 3Q38 0 46 10L57 10Q66 0 67 4L68 20Z"/><ellipse cx="51" cy="22" rx="19" ry="14"/></g><path fill="#ff93ae" d="M38 13L39 6L44 11M59 11L65 6L65 14M37 32Q49 39 59 35Q47 46 37 32"/><g fill="#392037"><circle cx="44" cy="20" r="2.3"/><circle cx="60" cy="20" r="2.3"/><path d="M49 23Q52 21 55 23L52 26Z"/></g><path stroke="#ff749d" stroke-width="3" stroke-linecap="round" d="M40 25h4M60 25h4"/></svg><input aria-label="Playback position" type="range" min="0" max="1000" value="0"></div>'}
 function tick(){
  let d=audio.duration||0,t=audio.currentTime||0
  for(let el of document.querySelectorAll('.track')){el.style.setProperty('--pos',(d?t/d*100:0)+'%');el.querySelector('input').value=d?t/d*1000:0}
@@ -292,11 +283,11 @@ document.onclick=e=>{
  if(modal.open)modal.close()
  switch(act){
  case 'dismiss':break
- case 'files':case 'backup':$('#'+act).click();break
+ case 'backup':$('#'+act).click();break
  case 'export':{let link=document.createElement('a'),meta=k=>({id:songs[k].sourceId||k,title:songs[k].title,artist:songs[k].artist,album:songs[k].album,thumbnailURL:songs[k].cover||'',provider:songs[k].provider||'local'})
  link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,favorites:state.likes.map(meta),history:state.recent.map(meta),playlists:Object.entries(state.lists).map(([id,p])=>({id,name:p.name,songs:p.items.map(meta)}))})],{type:'application/json'}));link.download='relaxify-library.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);break}
- case 'saavn':{let t=releases.get(k);if(!t)break;remember();let i=upsertRelease(t);if(song===i&&!audio.paused){full.hidden=false;player()}else play(i,[i,...[...releases.values()].map(upsertRelease)]);break}
- case 'track':remember();if(k===song)rebindCurrent();if(!canPlay(k)){$('#files').click();break}if(k===song&&!audio.paused){if(e.target.closest('button').classList.contains('grow')){full.hidden=false;player()}else audio.pause()}else if(k===song)toggle();else if(view==='queue')play(k,queue,false,'forward');else play(k,list);break
+ case 'saavn':{const t=releases.get(k);if(t)playRelated(t);break}
+ case 'track':remember();if(k===song)rebindCurrent();if(!canPlay(k)){go('search');query=s.title+' '+s.artist;render();break}if(view==='search'&&isSaavn(s)&&e.target.closest('button').classList.contains('grow')){playRelated({...s,id:s.sourceId});break}if(k===song&&!audio.paused){if(e.target.closest('button').classList.contains('grow')){full.hidden=false;player()}else audio.pause()}else if(k===song)toggle();else if(view==='queue')play(k,queue,false,'forward');else play(k,list);break
  case 'playall':case 'playlist':{let a=act==='playall'?all():list;play(a.find(canPlay),a,false,'',true);break}
  case 'like':state.likes=state.likes.includes(k)?state.likes.filter(x=>x!==k):[k,...state.likes];save();render();player();break
  case 'toggle':toggle();break
@@ -321,7 +312,7 @@ document.onclick=e=>{
  case 'block':state.blocked=state.blocked.includes(k)?state.blocked.filter(x=>x!==k):[...state.blocked,k];save();render();break
  case 'nextup':if(!canPlay(k)||song===k)break;if(!song){play(k,[k]);break}queue=queue.filter(x=>x!==k);qi=queue.indexOf(song);queue.splice(qi+1,0,k);navigation.future=[k];state.queue=queue;save();render();notify('Added next');break
  case 'append':menu('Add to playlist',btn('new:'+k,'plus','New playlist')+Object.entries(state.lists).map(([i,p])=>btn('put:'+i+':'+k,'list-music',p.name)).join(''));break
- case 'populate':menu('Add songs',all().filter(i=>!state.lists[k].items.includes(i)).map(i=>btn('put:'+k+':'+i,'plus',songs[i].title)).join('')||btn('files','plus','Add music'));break
+ case 'populate':menu('Add songs',all().filter(i=>!state.lists[k].items.includes(i)).map(i=>btn('put:'+k+':'+i,'plus',songs[i].title)).join('')||btn('search','search','Search songs'));break
  case 'put':{let p=state.lists[args[0]];p.items=unique([...p.items,args[1]]);save();render();notify('Added to '+p.name);break}
  case 'new':menu('New playlist','<form><input placeholder="Playlist name" required maxlength="80"><button type="submit" class="primary">Create playlist</button></form>');$('dialog form').onsubmit=e=>{e.preventDefault();let name=$('dialog input').value.trim();if(!name)return;let i=id();state.lists[i]={name,items:k?[k]:[]};save();go(i)};break
  default:go(a);if(a==='search')$('#query').focus()

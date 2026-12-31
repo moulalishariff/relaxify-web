@@ -25,7 +25,7 @@ dialog form input,dialog form select{color:white;margin-top:6px}
 .full>p{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .full>.art{width:min(100%,max(128px,calc(100dvh - 456px)),48dvh)}
 footer{background:#25263385;backdrop-filter:blur(25px) saturate(165%);-webkit-backdrop-filter:blur(25px) saturate(165%)}
-@media(prefers-reduced-motion:no-preference){.running .track img{animation:bounceKitten .4s infinite alternate ease-in-out}@keyframes bounceKitten{to{transform:translateY(-2px) rotate(-4deg)}}}
+@media(prefers-reduced-motion:no-preference){.running .track .timeline-cat{animation:bounceKitten .4s infinite alternate ease-in-out}@keyframes bounceKitten{to{transform:translateY(-2px) rotate(-4deg)}}}
 @media(max-width:600px){.full .line button{padding:8px}.metrics div{padding:11px}.metrics h2{font-size:20px}.full .line{gap:3px}.lyrics .line{flex-wrap:wrap}}
 output{pointer-events:none;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;box-shadow:0 6px 28px #0004}
 body:has(article:not([hidden])) output{bottom:calc(12px + var(--bottom));top:auto}

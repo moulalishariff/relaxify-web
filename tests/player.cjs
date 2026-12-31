@@ -148,6 +148,10 @@ const { chromium } = require("playwright-core"),
     await page.click('[data-extra="moreResults:1"]');
     await page.waitForSelector("text=End of available results");
     await page.click('[data-extra="artist:123"]');
+    assert.equal(await page.locator("#files,[data-a=files]").count(),0);
+    await page.click('[data-extra^="recordOptions:"]');
+    await page.waitForSelector('dialog[open] [data-extra="record:t0"]');
+    await page.click('[data-a=dismiss]');
     await page.click("[data-extra=artistAlbums]");
     await page.click('[data-extra="artistAlbum:0"]');
     assert.equal(await page.locator("main h1").innerText(), "Test album");
@@ -225,6 +229,7 @@ const { chromium } = require("playwright-core"),
     );
     console.log("PASS shuffle previous forward boundary");
     await page.click('[data-a="full"]');
+    await page.waitForSelector("article svg.timeline-cat path", {state:"attached"});
     await page.click('[data-a="expand"]');
     await page.waitForSelector("article.reading #lines");
     await page.click('[aria-label="Close expanded lyrics"]');
@@ -244,7 +249,8 @@ const { chromium } = require("playwright-core"),
       });
     await page.waitForSelector("article", { state: "hidden" });
     assert(await page.locator("footer").isVisible());
-    console.log("PASS swipe to mini");
+    await page.waitForSelector("footer svg.timeline-cat");
+    console.log("PASS swipe to mini and inline timeline cats");
     await page.context().setOffline(true);
     await page.reload();
     await page.waitForFunction(() => song && queue.length === 3);

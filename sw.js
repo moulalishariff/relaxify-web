@@ -8,6 +8,7 @@ const shell = [
   "/assets/images/scene.svg",
   "/vendor/icons.js",
   "/scripts/app.js",
+  "/scripts/crossfade.js",
   "/scripts/updates.js",
   "/scripts/features.js",
   "/scripts/jam.js",

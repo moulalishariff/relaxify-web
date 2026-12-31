@@ -28,13 +28,13 @@ function today(){
  const day=dateKey(new Date())
  return prefs.days[day]??={secs:0,plays:{},hours:Array(24).fill(0)}
 }
-audio.addEventListener('loadedmetadata',()=>{
+onAudio('loadedmetadata',()=>{
  if(!song)return
  if(Number.isFinite(audio.duration))songs[song].duration=Math.round(audio.duration)
  if(audio.paused&&prefs.position?.key===song&&prefs.position.time<audio.duration-1)audio.currentTime=prefs.position.time
 })
-audio.addEventListener('loadstart',()=>{marked=false;lastSample=null})
-audio.addEventListener('playing',()=>{
+onAudio('loadstart',()=>{marked=false;lastSample=null})
+onAudio('playing',()=>{
  if(!song||marked)return
  marked=true
  const d=today()
@@ -42,14 +42,14 @@ audio.addEventListener('playing',()=>{
  d.hours[new Date().getHours()]++
  prefs.dates[song]=Date.now();save()
 })
-audio.addEventListener('timeupdate',()=>{
+onAudio('timeupdate',()=>{
  const delta=audio.currentTime-lastSample
  if(!audio.paused&&!audio.seeking&&lastSample!=null&&delta>0&&delta<3)today().secs+=delta
  lastSample=audio.currentTime
  if(Date.now()-savedAt>10000)persistTime()
 })
-audio.addEventListener('seeking',()=>lastSample=null)
-audio.addEventListener('pause',persistTime)
+onAudio('seeking',()=>lastSample=null)
+onAudio('pause',persistTime)
 window.addEventListener('pagehide',()=>{if(!audio.paused)persistTime()})
 let periodOffset=0
 function reportPeriod(){
@@ -877,23 +877,23 @@ document.addEventListener('change',e=>{
  prefs.languages=e.target.checked?unique([...prefs.languages,lang]):prefs.languages.filter(x=>x!==lang);save()
 })
 
-// Local music playback and transitions removed (streaming-only).
-function endFade(){}
-function normalizeLocal(){}
+// Per-device playback preferences.
 function localSettings(){
  const checkbox=(key,text,on)=>'<label class="check"><input type="checkbox" data-setting="'+key+'" '+(on?'checked':'')+'>'+text+'</label>'
- return sec('Playback controls','<label>Audio quality<select id="quality">'+options([['high','High'],['standard','Standard'],['dataSaver','Data saver']],prefs.quality||'high')+'</select></label>'+checkbox('shuffle','Shuffle',state.shuffle)+
+ return sec('Playback controls','<label>Audio quality<select id="quality">'+options([['high','High'],['standard','Standard'],['dataSaver','Data saver']],prefs.quality||'high')+'</select></label>'+
+ '<label>Crossfade<select id="fade">'+options(Array.from({length:13},(_,i)=>[i,i?i+(i===1?' second':' seconds'):'Off']),crossfade.seconds())+'</select></label>'+
+ '<p>Blend the end of one song into the next. Jam sessions and unsupported streams play without overlap.</p>'+
+ checkbox('shuffle','Shuffle',state.shuffle)+
  (navigator.mediaDevices?.selectAudioOutput&&audio.setSinkId?add('output','Choose audio output'):'')+
  (audio.webkitShowPlaybackTargetPicker?add('airplay','AirPlay'):''))
 }
 document.addEventListener('change',e=>{
- if(e.target.id==='quality'){prefs.quality=e.target.value;streamCache.clear();save();notify('Quality applies to the next track')}
- // Removed dead fade control handler
+ if(e.target.id==='quality'){prefs.quality=e.target.value;crossfade.cancel();streamCache.clear();save();notify('Quality applies to the next track')}
+ if(e.target.id==='fade'){crossfade.setSeconds(Number(e.target.value));save();return}
  const key=e.target.dataset.setting
  if(!key)return
  if(key==='shuffle'){state.shuffle=e.target.checked;player()}
  else prefs[key]=e.target.checked
- if(key==='normalize')normalizeLocal()
  save()
 })
 

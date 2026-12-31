@@ -301,6 +301,7 @@ const JAM_CONFIG = {
     const nick = getNick() || 'Listener'
     await leaveRoom(false)
     code = String(code || '').trim().toLowerCase()
+    crossfade.setJam(true)
     roomCode = code
     hostId = asHost ? clientId : ''
     clockOffsetMs = 0
@@ -372,6 +373,7 @@ const JAM_CONFIG = {
       try { await client?.removeChannel(channel) } catch {}
       channel = null
     }
+    crossfade.setJam(false)
     roomCode = ''
     hostId = ''
     members = []
@@ -514,11 +516,11 @@ const JAM_CONFIG = {
     hdr.classList.add('has-icons')
   }
 
-  // Audio listeners (additive — won't overwrite app.js or features.js handlers)
-  audio.addEventListener('play', () => broadcastSync(true))
-  audio.addEventListener('pause', () => broadcastSync(true))
-  audio.addEventListener('seeked', () => broadcastSync(true))
-  audio.addEventListener('ended', () => {
+  // Follow the active deck, but keep Jam sessions on sequential playback.
+  onAudio('play', () => broadcastSync(true))
+  onAudio('pause', () => broadcastSync(true))
+  onAudio('seeked', () => broadcastSync(true))
+  onAudio('ended', () => {
     if (!channel || !roomCode) return
     if (isHost()) {
       setTimeout(() => broadcastSync(true), 250)
@@ -526,7 +528,7 @@ const JAM_CONFIG = {
       channel.send({ type: 'broadcast', event: 'request_sync', payload: { senderId: clientId } })
     }
   })
-  audio.addEventListener('loadedmetadata', () => {
+  onAudio('loadedmetadata', () => {
     const srcId = song ? songs[song]?.sourceId : ''
     if (srcId && srcId !== lastTrackSourceId) {
       lastTrackSourceId = srcId

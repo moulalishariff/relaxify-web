@@ -1,6 +1,21 @@
 'use strict'
 const API_BASE='https://jiosaavn-api-nine-fawn.vercel.app'
-const $=s=>document.querySelector(s),audio=$('#audio'),main=$('main'),foot=$('footer'),full=$('article'),modal=$('dialog')
+const $=s=>document.querySelector(s),main=$('main'),foot=$('footer'),full=$('article'),modal=$('dialog')
+let audio=$('#audio'),crossfade
+// Only the active deck drives the queue, media controls and listening history.
+const audioListeners=[]
+function onAudio(type,handler){
+ audioListeners.push([type,handler])
+ audio.addEventListener(type,handler)
+}
+function activateAudio(next){
+ if(audio===next)return
+ for(const [type,handler] of audioListeners){
+  audio.removeEventListener(type,handler)
+  next.addEventListener(type,handler)
+ }
+ audio=next
+}
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" class="'+k+'">'+icons[k]+'</svg>'
 const btn=(a,k,t='',c='',label='')=>'<button class="'+c+'" data-a="'+esc(a)+'" aria-label="'+esc(label||t||a.split(':')[0])+'">'+(k?icon(k):'')+esc(t)+'</button>'
@@ -155,24 +170,33 @@ async function play(...args){pendingActions++;try{return await startTrack(...arg
 async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
  if(!canPlay(k))return notify('This track is unavailable.')
  const album=view==='collection'&&a===albumKeys
+ crossfade?.cancel()
+ if(!restore)crossfade?.unlock()
  let token=++serial
  try{
   const src=await resolveStream(songs[k].sourceId,restore)
   if(token!==serial)return
   audio.pause()
-  queue=unique(a.filter(canPlay));qi=queue.indexOf(k);if(qi<0){queue=[k];qi=0}
-  if(!restore){
-   if(move)movedTo(k,move)
-   else {startOrder(queue,k,bounded,album);if(album)state.repeat=0}
-  }
-  song=k;expanded=false
+  crossfade?.selectDeck()
   audio.src=src
-  if(!restore){state.recent=unique([k,...state.recent]);state.counts[k]=(state.counts[k]||0)+1;state.queue=queue;state.current=k;save()}
-  const artwork=arts[k]||httpsOnly(songs[k].cover)||location.origin+'/assets/images/icon.png'
-  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:songs[k].title,artist:songs[k].artist,album:songs[k].album,artwork:[{src:artwork}]})
-  if(!restore)audio.play().catch(()=>{if(token===serial)notify('Tap play to start streaming.')})
+  setCurrent(k,a,restore,move,bounded,album)
+  const active=audio
+  if(!restore)active.play().catch(()=>{if(token===serial&&active===audio&&!active.error)notify('Tap play to start streaming.')})
   render();player()
  }catch(e){if(token===serial)notify(e?.message||'Could not play this track.')}
+}
+function setCurrent(k,a,restore,move,bounded,album){
+ queue=unique(a.filter(canPlay));qi=queue.indexOf(k);if(qi<0){queue=[k];qi=0}
+ if(!restore){
+  if(move==='forward'&&state.shuffle&&state.repeat===1&&!navigation.album&&!navigation.future.length&&
+     queue.every(i=>navigation.visited.includes(i)))navigation.visited=[song]
+  if(move)movedTo(k,move)
+  else {startOrder(queue,k,bounded,album);if(album)state.repeat=0}
+ }
+ song=k;expanded=false
+ if(!restore){state.recent=unique([k,...state.recent]);state.counts[k]=(state.counts[k]||0)+1;state.queue=queue;state.current=k;save()}
+ const artwork=arts[k]||httpsOnly(songs[k].cover)||location.origin+'/assets/images/icon.png'
+ if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:songs[k].title,artist:songs[k].artist,album:songs[k].album,artwork:[{src:artwork}]})
 }
 // Navigation state belongs to the queue, not the screen currently being viewed.
 const navigation=state.navigation??={past:[],future:[],visited:[],bounded:false}
@@ -196,22 +220,27 @@ function movedTo(key,move){
  navigation.past=navigation.past.slice(-1000)
  if(!navigation.visited.includes(key))navigation.visited.push(key)
 }
+// Peeking for a transition must not consume shuffle history or change the queue.
+function nextTrack(){
+ const future=navigation.future.findLast(k=>k!==song&&queue.includes(k))
+ if(future)return future
+ if(state.shuffle){
+  let choices=queue.filter(k=>k!==song&&!navigation.visited.includes(k))
+  if(!navigation.album&&!choices.length&&state.repeat===1)
+   choices=queue.length===1?queue:queue.filter(k=>k!==song)
+  return choices[Math.floor(Math.random()*choices.length)]
+ }
+ if(navigation.album)return queue.slice(qi+1).find(i=>!navigation.visited.includes(i))
+ return queue[qi+1]||(state.repeat===1?queue[0]:null)
+}
 function step(n,end=false){
  if(!song)return
+ crossfade?.cancel()
  if(end&&!navigation.album&&state.repeat===2){audio.currentTime=0;audio.play().catch(()=>notify('Tap play to continue.'));return}
  const path=n<0?navigation.past:navigation.future
  while(path.length&&(!queue.includes(path.at(-1))||path.at(-1)===song))path.pop()
- let target=path.at(-1)
+ const target=n<0?path.at(-1):nextTrack()
  if(n<0&&!target){audio.currentTime=0;return}
- if(!target&&state.shuffle){
-  let choices=queue.filter(k=>k!==song&&!navigation.visited.includes(k))
-  if(!navigation.album&&!choices.length&&state.repeat===1){
-   navigation.visited=[song]
-   choices=queue.length===1?queue:queue.filter(k=>k!==song)
-  }
-  target=choices[Math.floor(Math.random()*choices.length)]
- }else if(!target&&navigation.album)target=queue.slice(qi+1).find(i=>!navigation.visited.includes(i))
- else if(!target)target=queue[qi+1]||(state.repeat===1?queue[0]:null)
  if(!target&&n>0&&relatedPending?.serial===serial){relatedPending.advance=true;return}
  if(!target){if(!end)notify('End of queue');player();return}
  play(target,queue,false,n<0?'back':'forward')
@@ -264,18 +293,20 @@ function player(){
  lastLine=-2}
  tick()
 }
-audio.onended=()=>step(1,true)
-audio.onplay=audio.onpause=()=>{if('mediaSession'in navigator)navigator.mediaSession.playbackState=audio.paused?'paused':'playing';player();if(view!=='search')render()}
+onAudio('ended',()=>step(1,true))
+for(const event of ['play','pause'])onAudio(event,()=>{if('mediaSession'in navigator)navigator.mediaSession.playbackState=audio.paused?'paused':'playing';player();if(view!=='search')render()})
 let _preloadedFor=''
-audio.ontimeupdate=()=>{
+onAudio('timeupdate',()=>{
  tick()
  const nextKey=queue[qi+1]
  if(nextKey&&nextKey!==_preloadedFor&&isSaavn(songs[nextKey])&&Number.isFinite(audio.duration)&&audio.duration-audio.currentTime<25){
   _preloadedFor=nextKey
   resolveStream(songs[nextKey].sourceId).catch(()=>{})
  }
-}
-audio.onerror=()=>notify('Stream expired or unavailable. Tap again to retry.')
+})
+onAudio('error',()=>{
+ if(!crossfade?.recover())notify('Stream expired or unavailable. Tap again to retry.')
+})
 document.addEventListener('input',e=>{if(e.target.type==='range'&&isFinite(audio.duration))audio.currentTime=audio.duration*e.target.value/1000})
 if(navigator.mediaSession){
  // iOS can reset Now Playing controls when a new audio source starts.
@@ -296,7 +327,7 @@ if(navigator.mediaSession){
   }
  }
  bindControls()
- audio.addEventListener('playing',bindControls)
+ onAudio('playing',bindControls)
 }
 function menu(name,body){modal.innerHTML=title(name,btn('dismiss','x'))+body;if(!modal.open)modal.showModal()}
 $('#lrc').onchange=async e=>{let k=lyricsFor,f=e.target.files[0];if(!f)return;let text=await f.text();e.target.value=''

@@ -93,5 +93,5 @@
   for (const type of ["pointerdown", "keydown", "input", "wheel"])
     document.addEventListener(type, defer, { passive: true });
   for (const type of ["playing", "pause", "ended"])
-    audio.addEventListener(type, defer);
+    onAudio(type, defer);
 })();

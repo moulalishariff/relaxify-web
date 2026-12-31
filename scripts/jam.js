@@ -108,12 +108,32 @@ const JAM_CONFIG = {
     }
   }
 
+  function trackMetaFor(k) {
+    const s = k ? songs[k] : null
+    if (!s || s.local || !isSaavn(s)) return null
+    return {
+      sourceId: s.sourceId,
+      title: s.title || '',
+      artist: s.artist || '',
+      album: s.album || '',
+      duration: Number(s.duration) || 0,
+      cover: httpsOnly(s.cover || ''),
+      permalink: safeLink(s.link || s.permalink || '') ? (s.link || s.permalink) : '',
+    }
+  }
+
   function buildPayload() {
     const track = currentTrackMeta()
+    const startIdx = Math.max(0, typeof qi === 'number' ? qi : 0)
+    const syncedQueue = (Array.isArray(queue) ? queue : [])
+      .slice(startIdx, startIdx + 25)
+      .map(trackMetaFor)
+      .filter(Boolean)
     return {
       hostId: hostId || clientId,
       senderId: clientId,
       track,
+      queue: syncedQueue,
       playing: !audio.paused,
       positionSec: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
       updatedAt: Date.now(),
@@ -198,8 +218,28 @@ const JAM_CONFIG = {
           cover: t.cover,
           link: t.permalink,
         })
+        const remoteKeys = []
+        if (Array.isArray(payload.queue)) {
+          for (const item of payload.queue) {
+            if (!item?.sourceId) continue
+            const rk = item.sourceId === t.sourceId
+              ? localKey
+              : upsertRelease({
+                  id: item.sourceId,
+                  title: item.title,
+                  artist: item.artist,
+                  album: item.album,
+                  duration: item.duration,
+                  cover: item.cover,
+                  link: item.permalink,
+                })
+            if (!remoteKeys.includes(rk)) remoteKeys.push(rk)
+          }
+        }
+        const nextQueue = remoteKeys.length ? remoteKeys : [localKey]
+        if (!nextQueue.includes(localKey)) nextQueue.unshift(localKey)
         lastTrackSourceId = t.sourceId
-        await play(localKey, [localKey], false, '', true)
+        await play(localKey, nextQueue, false, '', false)
       }
 
       // Compute target AFTER track load/buffering so any load delay is compensated accurately
@@ -476,6 +516,14 @@ const JAM_CONFIG = {
   audio.addEventListener('play', () => broadcastSync(true))
   audio.addEventListener('pause', () => broadcastSync(true))
   audio.addEventListener('seeked', () => broadcastSync(true))
+  audio.addEventListener('ended', () => {
+    if (!channel || !roomCode) return
+    if (isHost()) {
+      setTimeout(() => broadcastSync(true), 250)
+    } else if (!queue[qi + 1]) {
+      channel.send({ type: 'broadcast', event: 'request_sync', payload: { senderId: clientId } })
+    }
+  })
   audio.addEventListener('loadedmetadata', () => {
     const srcId = song ? songs[song]?.sourceId : ''
     if (srcId && srcId !== lastTrackSourceId) {

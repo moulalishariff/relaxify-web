@@ -163,7 +163,7 @@ async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
   queue=unique(a.filter(canPlay));qi=queue.indexOf(k);if(qi<0){queue=[k];qi=0}
   if(!restore){
    if(move)movedTo(k,move)
-   else {startOrder(queue,k,bounded,album);if(bounded)state.repeat=0}
+   else {startOrder(queue,k,bounded,album);if(album)state.repeat=0}
   }
   song=k;expanded=false
   audio.src=src
@@ -266,7 +266,15 @@ function player(){
 }
 audio.onended=()=>step(1,true)
 audio.onplay=audio.onpause=()=>{if('mediaSession'in navigator)navigator.mediaSession.playbackState=audio.paused?'paused':'playing';player();if(view!=='search')render()}
-audio.ontimeupdate=tick
+let _preloadedFor=''
+audio.ontimeupdate=()=>{
+ tick()
+ const nextKey=queue[qi+1]
+ if(nextKey&&nextKey!==_preloadedFor&&isSaavn(songs[nextKey])&&Number.isFinite(audio.duration)&&audio.duration-audio.currentTime<25){
+  _preloadedFor=nextKey
+  resolveStream(songs[nextKey].sourceId).catch(()=>{})
+ }
+}
 audio.onerror=()=>notify('Stream expired or unavailable. Tap again to retry.')
 document.addEventListener('input',e=>{if(e.target.type==='range'&&isFinite(audio.duration))audio.currentTime=audio.duration*e.target.value/1000})
 if('mediaSession'in navigator)for(let [key,handler]of Object.entries({play:()=>audio.play(),pause:()=>audio.pause(),nexttrack:()=>step(1),previoustrack:()=>step(-1),seekto:e=>{if(Number.isFinite(e.seekTime))audio.currentTime=e.seekTime}}))try{navigator.mediaSession.setActionHandler(key,handler)}catch{}

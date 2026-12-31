@@ -1,9 +1,6 @@
 'use strict'
 // No-login Jam sessions powered by Supabase Realtime (Broadcast + Presence).
-// Free setup (~2 min):
-// 1. Create a free project at https://supabase.com
-// 2. Go to Project Settings -> API
-// 3. Paste your Project URL and anon/publishable key below.
+// Low-latency sync: shares resolved stream URL + NTP-style clock offset + live timestamp compensation.
 const JAM_CONFIG = {
   supabaseUrl: 'https://njxzrmzaqtcqtubqjycl.supabase.co',
   supabaseKey: 'sb_publishable_0sGRhNtiY1xfJUxDGew8vA_RJiWCw8f',
@@ -13,7 +10,8 @@ const JAM_CONFIG = {
   const NICK_KEY = 'relaxify-jam-nick'
   const ID_KEY = 'relaxify-jam-id'
   const SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
-  const DRIFT_SEC = 1.5
+  const DRIFT_SEC = 0.45
+  const HEARTBEAT_MS = 2000
 
   let client = null
   let channel = null
@@ -23,6 +21,9 @@ const JAM_CONFIG = {
   let applyingRemote = false
   let lastBroadcastKey = ''
   let lastTrackSourceId = ''
+  let heartbeatTimer = null
+  let clockOffsetMs = 0 // estimated (hostTime - localTime)
+  let lastRttMs = 0
   let pendingJoinCode = new URLSearchParams(location.search).get('jam') || ''
 
   const clientId = (() => {
@@ -35,7 +36,11 @@ const JAM_CONFIG = {
   })()
 
   const getNick = () => localStorage.getItem(NICK_KEY) || ''
-  const setNick = (name) => localStorage.setItem(NICK_KEY, String(name || '').trim().slice(0, 24) || 'Listener')
+  const setNick = (name) =>
+    localStorage.setItem(NICK_KEY, String(name || '').trim().slice(0, 24) || 'Listener')
+
+  const isHost = () => Boolean(roomCode && channel && (!hostId || hostId === clientId))
+  const nowHostTime = () => Date.now() + clockOffsetMs
 
   function makeCode(len = 10) {
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
@@ -67,7 +72,7 @@ const JAM_CONFIG = {
     if (client) return client
     const { createClient } = await import(SDK_URL)
     client = createClient(JAM_CONFIG.supabaseUrl.trim(), JAM_CONFIG.supabaseKey.trim(), {
-      realtime: { params: { eventsPerSecond: 10 } },
+      realtime: { params: { eventsPerSecond: 20 } },
     })
     return client
   }
@@ -75,8 +80,9 @@ const JAM_CONFIG = {
   function currentTrackMeta() {
     if (!song || !songs[song]) return null
     const s = songs[song]
-    if (s.local) return null
-    if (!isSaavn(s)) return null
+    if (s.local || !isSaavn(s)) return null
+    const rawUrl = audio.currentSrc || audio.src || ''
+    const streamUrl = httpsOnly(rawUrl)
     return {
       sourceId: s.sourceId,
       title: s.title || '',
@@ -85,6 +91,7 @@ const JAM_CONFIG = {
       duration: Number(s.duration) || 0,
       cover: httpsOnly(s.cover || ''),
       permalink: safeLink(s.link || s.permalink || '') ? (s.link || s.permalink) : '',
+      streamUrl: streamUrl || '',
     }
   }
 
@@ -109,25 +116,66 @@ const JAM_CONFIG = {
     }
     const payload = buildPayload()
     if (!payload.track) return
-    const key = `${payload.track.sourceId}|${payload.playing}|${Math.floor(payload.positionSec)}`
+    const key = `${payload.track.sourceId}|${payload.playing}|${Math.floor(payload.positionSec * 4)}`
     if (!force && key === lastBroadcastKey) return
     lastBroadcastKey = key
     channel.send({ type: 'broadcast', event: 'sync', payload })
+  }
+
+  function startHeartbeat() {
+    stopHeartbeat()
+    heartbeatTimer = setInterval(() => {
+      if (!channel || !roomCode || audio.paused || applyingRemote) return
+      if (isHost() && currentTrackMeta()) broadcastSync(false)
+    }, HEARTBEAT_MS)
+  }
+
+  function stopHeartbeat() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+  }
+
+  function pingClock() {
+    if (!channel || isHost()) return
+    channel.send({
+      type: 'broadcast',
+      event: 'ping',
+      payload: { senderId: clientId, t0: Date.now() },
+    })
+  }
+
+  function computeExpectedTime(payload) {
+    const base = Number(payload.positionSec) || 0
+    if (!payload.playing) return Math.max(0, base)
+    const elapsedSec = Math.max(0, (nowHostTime() - (Number(payload.updatedAt) || nowHostTime())) / 1000)
+    return base + elapsedSec
+  }
+
+  function seekToTarget(targetSec) {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return false
+    const clamped = Math.min(Math.max(0, targetSec), Math.max(0, audio.duration - 0.35))
+    if (Math.abs(audio.currentTime - clamped) > DRIFT_SEC) {
+      audio.currentTime = clamped
+      return true
+    }
+    return false
   }
 
   async function applyRemoteSync(payload) {
     if (!payload || payload.senderId === clientId || !payload.track) return
     hostId = payload.hostId || hostId
     const t = payload.track
-    const targetSec = Math.max(
-      0,
-      (Number(payload.positionSec) || 0) + (payload.playing ? (Date.now() - (Number(payload.updatedAt) || Date.now())) / 1000 : 0),
-    )
 
     applyingRemote = true
     try {
       const sameSong = song && songs[song]?.sourceId === t.sourceId
       if (!sameSong) {
+        // Pre-seed streamCache with host's resolved HTTPS URL to skip the JioSaavn API round-trip
+        if (t.streamUrl && typeof streamCache !== 'undefined') {
+          streamCache.set(t.sourceId, { url: t.streamUrl, expiry: Date.now() + 240000 })
+        }
         const localKey = upsertRelease({
           id: t.sourceId,
           title: t.title,
@@ -141,53 +189,69 @@ const JAM_CONFIG = {
         await play(localKey, [localKey], false, '', true)
       }
 
+      // Compute target AFTER track load/buffering so any load delay is compensated accurately
+      const applyPosition = () => {
+        const target = computeExpectedTime(payload)
+        seekToTarget(target)
+      }
+
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        const clamped = Math.min(targetSec, Math.max(0, audio.duration - 0.5))
-        if (Math.abs(audio.currentTime - clamped) > DRIFT_SEC) audio.currentTime = clamped
-      } else if (targetSec > DRIFT_SEC) {
+        applyPosition()
+      } else {
         const onMeta = () => {
           audio.removeEventListener('loadedmetadata', onMeta)
-          if (Number.isFinite(audio.duration) && audio.duration > 0) {
-            audio.currentTime = Math.min(targetSec, Math.max(0, audio.duration - 0.5))
-          }
+          applyPosition()
         }
         audio.addEventListener('loadedmetadata', onMeta)
       }
 
       if (payload.playing && audio.paused) {
         await audio.play().catch(() => notify('Tap play to sync with the Jam.'))
+        // Re-check once playback actually starts in case audio buffer took time
+        applyPosition()
       } else if (!payload.playing && !audio.paused) {
         audio.pause()
       }
-      renderBar()
+      if (view === 'jam') render()
     } finally {
-      setTimeout(() => { applyingRemote = false }, 400)
+      setTimeout(() => { applyingRemote = false }, 150)
     }
   }
 
   function refreshMembers() {
-    if (!channel) { members = []; return }
+    if (!channel) {
+      members = []
+      return
+    }
     const stateMap = channel.presenceState()
     const list = []
     for (const entries of Object.values(stateMap)) {
-      for (const e of entries) list.push({ id: e.id, name: e.name || 'Listener', joinedAt: e.joinedAt || 0 })
+      for (const e of entries) {
+        list.push({ id: e.id, name: e.name || 'Listener', joinedAt: e.joinedAt || 0 })
+      }
     }
     list.sort((a, b) => a.joinedAt - b.joinedAt)
     members = list
     if (members.length && !members.some((m) => m.id === hostId)) {
       hostId = members[0].id
+      if (isHost()) startHeartbeat()
     }
-    renderBar()
+    if (view === 'jam') render()
+    if (view === 'library') render()
   }
 
-  async function joinRoom(code, isHost = false) {
-    if (!isConfigured()) return showSetupModal()
+  async function joinRoom(code, asHost = false) {
+    if (!isConfigured()) {
+      notify('Configure Supabase in scripts/jam.js first.')
+      return
+    }
     const nick = getNick() || 'Listener'
     await leaveRoom(false)
     roomCode = code
-    hostId = isHost ? clientId : ''
+    hostId = asHost ? clientId : ''
+    clockOffsetMs = 0
     setUrlRoom(code)
-    notify(isHost ? 'Starting Jam...' : 'Joining Jam...')
+    notify(asHost ? 'Starting Jam...' : 'Joining Jam...')
 
     try {
       const sb = await ensureClient()
@@ -198,8 +262,24 @@ const JAM_CONFIG = {
       channel
         .on('broadcast', { event: 'sync' }, ({ payload }) => applyRemoteSync(payload))
         .on('broadcast', { event: 'request_sync' }, ({ payload }) => {
-          if (payload?.senderId !== clientId && hostId === clientId && currentTrackMeta()) {
+          if (payload?.senderId !== clientId && isHost() && currentTrackMeta()) {
             broadcastSync(true)
+          }
+        })
+        .on('broadcast', { event: 'ping' }, ({ payload }) => {
+          if (payload?.senderId !== clientId && isHost()) {
+            channel.send({
+              type: 'broadcast',
+              event: 'pong',
+              payload: { targetId: payload.senderId, t0: payload.t0, hostNow: Date.now() },
+            })
+          }
+        })
+        .on('broadcast', { event: 'pong' }, ({ payload }) => {
+          if (payload?.targetId === clientId) {
+            const t1 = Date.now()
+            lastRttMs = Math.max(0, t1 - payload.t0)
+            clockOffsetMs = payload.hostNow + lastRttMs / 2 - t1
           }
         })
         .on('presence', { event: 'sync' }, refreshMembers)
@@ -215,14 +295,16 @@ const JAM_CONFIG = {
         })
       })
 
-      if (isHost) {
+      if (asHost) {
+        startHeartbeat()
         if (currentTrackMeta()) broadcastSync(true)
-        showShareModal()
+        notify('Jam started! Share the link.')
       } else {
+        pingClock()
         channel.send({ type: 'broadcast', event: 'request_sync', payload: { senderId: clientId } })
         notify('Joined Jam!')
       }
-      renderBar()
+      render()
     } catch (e) {
       notify(e?.message || 'Could not join Jam.')
       await leaveRoom(false)
@@ -230,6 +312,7 @@ const JAM_CONFIG = {
   }
 
   async function leaveRoom(toast = true) {
+    stopHeartbeat()
     if (channel) {
       try { await channel.untrack() } catch {}
       try { await client?.removeChannel(channel) } catch {}
@@ -238,86 +321,12 @@ const JAM_CONFIG = {
     roomCode = ''
     hostId = ''
     members = []
+    clockOffsetMs = 0
+    lastRttMs = 0
     lastBroadcastKey = ''
     setUrlRoom('')
-    renderBar()
     if (toast) notify('Left Jam.')
-  }
-
-  function ensureBar() {
-    let bar = document.getElementById('jam-bar')
-    if (!bar) {
-      bar = document.createElement('div')
-      bar.id = 'jam-bar'
-      bar.hidden = true
-      document.body.appendChild(bar)
-    }
-    return bar
-  }
-
-  function renderBar() {
-    const bar = ensureBar()
-    if (!roomCode || !channel) {
-      bar.hidden = true
-      bar.innerHTML = ''
-      return
-    }
-    const names = members.map((m) => esc(m.name)).join(', ') || esc(getNick() || 'You')
-    bar.hidden = false
-    bar.innerHTML =
-      `<span class="jam-dot"></span>` +
-      `<span class="jam-info"><b>Jam · ${members.length || 1} listening</b><small>${names}</small></span>` +
-      `<button class="pill" data-jam="share">Share</button>` +
-      `<button class="pill jam-leave" data-jam="leave">Leave</button>`
-  }
-
-  function injectHeaderBtn() {
-    const header = document.querySelector('main header')
-    if (!header || header.querySelector('[data-jam="open"]')) return
-    const b = document.createElement('button')
-    b.className = 'round' + (roomCode ? ' active' : '')
-    b.setAttribute('data-jam', 'open')
-    b.setAttribute('aria-label', roomCode ? 'Jam session' : 'Start Jam')
-    b.title = roomCode ? 'Jam session' : 'Start Jam'
-    b.innerHTML = icon('users') || icon('radio') || 'J'
-    header.appendChild(b)
-  }
-
-  function showSetupModal() {
-    modal.innerHTML =
-      `<h3>Connect free Supabase for Jam</h3>` +
-      `<p>Paste your free Supabase <b>Project URL</b> and <b>anon key</b> into <code>JAM_CONFIG</code> at the top of <code>scripts/jam.js</code>, then push and redeploy.</p>` +
-      `<p><small>No login or database tables needed — Jam uses Supabase Realtime Broadcast &amp; Presence.</small></p>` +
-      `<div class="jam-actions"><button class="primary" data-jam="close">Got it</button></div>`
-    modal.showModal()
-  }
-
-  function showStartOrJoinModal(inviteCode = '') {
-    const existing = getNick()
-    const isJoin = Boolean(inviteCode)
-    modal.innerHTML =
-      `<h3>${isJoin ? 'Join Jam session' : 'Start a Jam'}</h3>` +
-      `<p>${isJoin ? 'Listen in sync with your friend until either of you leaves.' : 'Create a shareable link so you and your friend listen to the same songs in sync.'}</p>` +
-      `<input type="text" id="jam-nick" maxlength="24" placeholder="Your display name" value="${esc(existing)}" />` +
-      `<div class="jam-actions">` +
-      `<button class="pill" data-jam="close">Cancel</button>` +
-      `<button class="primary" data-jam="${isJoin ? 'confirm-join' : 'confirm-start'}" data-code="${esc(inviteCode)}">${isJoin ? 'Join Jam' : 'Create link'}</button>` +
-      `</div>`
-    modal.showModal()
-    setTimeout(() => document.getElementById('jam-nick')?.focus(), 50)
-  }
-
-  function showShareModal() {
-    const link = roomLink()
-    modal.innerHTML =
-      `<h3>Jam link ready</h3>` +
-      `<p>Share this link with your friend — no sign-in needed.</p>` +
-      `<input type="text" readonly id="jam-link" value="${esc(link)}" />` +
-      `<div class="jam-actions">` +
-      `<button class="pill" data-jam="copy">Copy link</button>` +
-      (navigator.share ? `<button class="primary" data-jam="native-share">Share</button>` : `<button class="primary" data-jam="close">Done</button>`) +
-      `</div>`
-    modal.showModal()
+    if (view === 'jam' || view === 'library') render()
   }
 
   async function copyLink() {
@@ -332,7 +341,99 @@ const JAM_CONFIG = {
     }
   }
 
-  // Listen to audio events without overwriting app.js or features.js handlers
+  function renderJamPage() {
+    const header =
+      '<header>' +
+      btn('back', 'chevron-left', '', 'round', 'Back') +
+      '<h1 class="grow">Jam</h1>' +
+      search() +
+      '</header>'
+
+    if (!isConfigured()) {
+      main.innerHTML =
+        header +
+        '<section class="jam-page">' +
+        '<h2>Jam setup needed</h2>' +
+        '<p>Add your Supabase Project URL and publishable key to <code>JAM_CONFIG</code> in <code>scripts/jam.js</code>.</p>' +
+        '</section>'
+      return
+    }
+
+    if (roomCode && channel) {
+      const link = roomLink()
+      const memberRows = (members.length ? members : [{ id: clientId, name: getNick() || 'You' }])
+        .map(
+          (m) =>
+            '<li class="jam-member">' +
+            '<span class="jam-dot"></span>' +
+            '<span class="grow">' + esc(m.name) + (m.id === clientId ? ' (You)' : '') + '</span>' +
+            (m.id === hostId ? '<small class="jam-badge">Host</small>' : '') +
+            '</li>',
+        )
+        .join('')
+
+      main.innerHTML =
+        header +
+        '<section class="jam-page">' +
+        '<div class="jam-card">' +
+        '<div class="jam-status"><span class="jam-dot"></span><b>Live Jam session</b>' +
+        (lastRttMs ? '<small class="jam-rtt">' + Math.round(lastRttMs) + ' ms</small>' : '') +
+        '</div>' +
+        '<p>Share this link with your friend — both players stay in sync until someone leaves.</p>' +
+        '<input type="text" readonly id="jam-link" value="' + esc(link) + '" />' +
+        '<div class="jam-actions">' +
+        '<button class="pill" data-jam="copy">Copy link</button>' +
+        (navigator.share ? '<button class="primary" data-jam="native-share">Share</button>' : '') +
+        '<button class="pill jam-leave" data-jam="leave">Leave Jam</button>' +
+        '</div>' +
+        '</div>' +
+        '<div class="jam-card">' +
+        '<h2>In this Jam (' + (members.length || 1) + ')</h2>' +
+        '<ul class="jam-members">' + memberRows + '</ul>' +
+        '</div>' +
+        '</section>'
+      return
+    }
+
+    const isInvite = Boolean(pendingJoinCode)
+    main.innerHTML =
+      header +
+      '<section class="jam-page">' +
+      '<div class="jam-card">' +
+      '<h2>' + (isInvite ? 'Join Jam session' : 'Start a Jam') + '</h2>' +
+      '<p>' +
+      (isInvite
+        ? 'Enter your name and tap Join to listen in sync with your friend.'
+        : 'Create a shareable link so you and your friend listen to the same songs in sync — no sign-in needed.') +
+      '</p>' +
+      '<input type="text" id="jam-nick" maxlength="24" placeholder="Your display name" value="' + esc(getNick()) + '" />' +
+      '<div class="jam-actions">' +
+      (isInvite
+        ? '<button class="pill" data-jam="clear-invite">Cancel</button>' +
+          '<button class="primary" data-jam="confirm-join" data-code="' + esc(pendingJoinCode) + '">Join Jam</button>'
+        : '<button class="primary" data-jam="confirm-start">Create Jam link</button>') +
+      '</div>' +
+      '</div>' +
+      '</section>'
+  }
+
+  function injectLibraryTile() {
+    if (view !== 'library' || document.querySelector('[data-jam="open-page"]')) return
+    const sub = roomCode && channel ? (members.length || 1) + ' listening live' : 'Listen together'
+    const section = document.createElement('section')
+    section.innerHTML =
+      title('Listen together') +
+      '<div class="grid">' +
+      '<button class="tile" data-jam="open-page">' +
+      '<span class="art purple">' + icon('audio-lines') + '</span>' +
+      '<span class="grow"><b>Jam</b><small>' + esc(sub) + '</small></span>' +
+      icon('chevron-right') +
+      '</button>' +
+      '</div>'
+    main.appendChild(section)
+  }
+
+  // Audio listeners (additive — won't overwrite app.js or features.js handlers)
   audio.addEventListener('play', () => broadcastSync(true))
   audio.addEventListener('pause', () => broadcastSync(true))
   audio.addEventListener('seeked', () => broadcastSync(true))
@@ -349,49 +450,45 @@ const JAM_CONFIG = {
     const el = e.target.closest('[data-jam]')
     if (!el) return
     const action = el.getAttribute('data-jam')
-    if (action === 'close') { modal.close(); return }
-    if (action === 'open') {
-      if (roomCode && channel) showShareModal()
-      else if (!isConfigured()) showSetupModal()
-      else showStartOrJoinModal()
-      return
-    }
-    if (action === 'share') { showShareModal(); return }
+    if (action === 'open-page') { go('jam'); return }
+    if (action === 'clear-invite') { pendingJoinCode = ''; setUrlRoom(''); render(); return }
     if (action === 'leave') { await leaveRoom(true); return }
     if (action === 'copy') { await copyLink(); return }
     if (action === 'native-share') {
       try { await navigator.share({ title: 'Join my relaxify Jam', url: roomLink() }) } catch {}
-      modal.close()
       return
     }
     if (action === 'confirm-start' || action === 'confirm-join') {
       const nickInput = document.getElementById('jam-nick')
       setNick(nickInput?.value || 'Listener')
-      const code = el.getAttribute('data-code') || makeCode()
-      modal.close()
+      const code = action === 'confirm-join' ? (el.getAttribute('data-code') || pendingJoinCode) : makeCode()
+      pendingJoinCode = ''
       // Unlock audio element on direct user gesture for autoplay reliability
       audio.muted = false
       await joinRoom(code, action === 'confirm-start')
     }
   })
 
-  // Inject the header Jam button whenever render() runs
+  // Wrap render() cleanly without modifying main header (Search button stays untouched)
   const prevRender = render
   render = function () {
+    if (view === 'jam') {
+      prevRender()
+      renderJamPage()
+      return
+    }
     prevRender()
-    injectHeaderBtn()
+    injectLibraryTile()
   }
-  injectHeaderBtn()
+  injectLibraryTile()
 
-  // Auto-prompt when opening a ?jam=<code> link
+  // Opening a ?jam=<code> link goes straight to the Jam page (no floating overlay)
   if (pendingJoinCode && /^[a-z0-9]{4,24}$/i.test(pendingJoinCode)) {
-    setTimeout(() => {
-      if (!isConfigured()) showSetupModal()
-      else showStartOrJoinModal(pendingJoinCode)
-    }, 300)
+    setTimeout(() => go('jam'), 150)
   }
 
   window.addEventListener('beforeunload', () => {
+    stopHeartbeat()
     if (channel) { try { channel.untrack() } catch {} }
   })
 })()

@@ -2,7 +2,7 @@
 (() => {
   if (!("serviceWorker" in navigator)) return;
   const workers = navigator.serviceWorker;
-  const release = document.querySelector("meta[name=release]").content;
+  const release = document.querySelector("meta[name=release]")?.content || "";
   let registration,
     checking = false,
     pending = false,

@@ -7,7 +7,7 @@ const add=(key,text,cls='pill')=>'<button type="button" class="'+cls+'" data-ext
 const sec=(n,html,b='')=>'<section>'+title(n,b)+html+'</section>'
 const options=(pairs,value)=>pairs.map(([v,t])=>'<option value="'+esc(v)+'" '+(String(v)===String(value)?'selected':'')+'>'+esc(t)+'</option>').join('')
 const language=k=>String(songs[k]?.language||'Unknown').toLowerCase().replace(/^./,x=>x.toUpperCase())
-const credits=k=>unique(songs[k].artist.split(/,\s*/).filter(Boolean))
+const credits=k=>songs[k]?.artist?unique(songs[k].artist.split(/,\s*/).filter(Boolean)):[]
 const uuid=x=>/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x)
 const brand='<img class="word" src="/assets/images/logo.svg" alt="relaxify">'
 const oldRender=render,oldPlayer=player,oldResults=results,oldMenu=menu,oldLyricTick=lyricTick
@@ -225,6 +225,7 @@ function mixes(){
  const blocked=new Set(state.blocked.map(k=>norm(songs[k]?.title)))
  const groups=new Map(),seen=new Set()
  for(const k of state.recent){
+  if(!songs[k])continue
   const key=norm(songs[k].title)
   if(blocked.has(key)||seen.has(key))continue
   seen.add(key)
@@ -255,6 +256,7 @@ function settings(){
 }
 function extras(k){
  const s=songs[k]
+ if(!s)return ''
  return add('share:'+k,'Share song')+ (s.album?add('album:'+k,'More from album'):'')+
  (s.artist?add('by:'+k,'Artist playlist'):'')+add('language:'+k,'Set language')+
  (canPlay(k)&&song&&k!==song?add('end:'+k,'Add to end of queue'):'')
@@ -309,7 +311,7 @@ render=function(){
 const online=new Map(),pending=new Set()
 let lyricTimer
 function lyricsOptions(){
- menu('Lyrics','<form id="lyricSettings"><label class="check"><input name="auto" type="checkbox" '+(prefs.lyrics?'checked':'')+'>Automatic lyrics</label><p>Looks up track and artist information on LRCLIB. Imported lyrics take priority.</p><label>Text size<select name="size">'+options([17,19,21,23,25,28,32,36].map(n=>[n,n+' px']),prefs.size)+'</select></label>'+(song?'<label>Timing offset in seconds<input type="number" min="-60" max="60" step="0.1" value="'+(prefs.offset[song]||0)+'" name="offset"></label>':'')+'<button class="primary">Save</button></form>'+(song?btn('lrc','upload','Import LRC')+add('retryLyrics','Retry')+(songs[song].lines?add('removeLyrics','Remove imported copy'):''):''))
+ menu('Lyrics','<form id="lyricSettings"><label class="check"><input name="auto" type="checkbox" '+(prefs.lyrics?'checked':'')+'>Automatic lyrics</label><p>Looks up track and artist information on LRCLIB. Imported lyrics take priority.</p><label>Text size<select name="size">'+options([17,19,21,23,25,28,32,36].map(n=>[n,n+' px']),prefs.size)+'</select></label>'+(song?'<label>Timing offset in seconds<input type="number" min="-60" max="60" step="0.1" value="'+(prefs.offset[song]||0)+'" name="offset"></label>':'')+'<button class="primary">Save</button></form>'+(song?btn('lrc','upload','Import LRC')+add('retryLyrics','Retry')+(songs[song]?.lines?add('removeLyrics','Remove imported copy'):''):''))
  const timing=$('#lyricSettings [name=offset]')
  if(timing){
   const reset=document.createElement('button')
@@ -345,7 +347,7 @@ async function loadLyrics(k){
   }
   const lines=String(data.syncedLyrics||'').split(/\r?\n/).flatMap(line=>Array.from(line.matchAll(/\[(\d+):([\d.]+)\]/g),m=>({time:+m[1]*60+parseFloat(m[2]),text:line.replace(/\[[^\]]+\]/g,'').trim()}))).filter(l=>l.text&&Number.isFinite(l.time)).sort((a,b)=>a.time-b.time)
   if(prefs.lyrics)online.set(k,lines.length?lines:data.plainLyrics?[{time:0,text:data.plainLyrics}]:[])
- }catch{online.set(k,[])}
+ }catch{/* Don't permanently cache transient network/timeout failures */}
  finally{pending.delete(k);if(k===song&&!full.hidden){lastLine=-2;tick()}}
 }
 lyricTick=function(t){
@@ -496,7 +498,7 @@ results=function(){
    box.querySelector('.libraryArtists')?.remove()
    box.insertAdjacentHTML('afterbegin',sec('Albums','<div class="catalog">'+exact.map(x=>{
     const info=[x.language,x.year].filter(Boolean).join(' · ')
-    return '<div class="release"><button class="grow" data-extra="soundtrack:'+x.id+'"><img alt="" src="'+esc(httpsOnly(x.image?.at(-1)?.url)||'/assets/images/icon.png')+'"><b>'+esc(cleanName(x.name))+'</b><small style="text-transform:capitalize">'+esc(info)+'</small></button></div>'
+    return '<div class="release"><button class="grow" data-extra="soundtrack:'+esc(x.id)+'"><img alt="" src="'+esc(httpsOnly(x.image?.at(-1)?.url)||'/assets/images/icon.png')+'"><b>'+esc(cleanName(x.name))+'</b><small style="text-transform:capitalize">'+esc(info)+'</small></button></div>'
    }).join('')+'</div>'))
    if(!artists.length)return
    // Keep namesake artists accessible without presenting the movie as an artist.
@@ -510,11 +512,12 @@ results=function(){
   }
  },420)
 }
+let soundtrackToken=0
 async function soundtrack(id){
- const generation=searchGeneration
+ const generation=searchGeneration,token=++soundtrackToken
  remember()
  const album=await metadata('albums',{id})
- if(generation!==searchGeneration||view!=='search')return
+ if(generation!==searchGeneration||token!==soundtrackToken||view!=='search')return
  const tracks=artistSongs(album.songs.map(record).filter(Boolean),true)
  if(!tracks.length)return notify('No songs available for this album.')
  const keys=unique(tracks.map(catalogKey))
@@ -577,7 +580,7 @@ searchSongs=function(records,out,append=false){
 }
 let artistToken=0,artistSet=[],artistPanel,artistName
 async function artistPage(key){
- const name=artistNames.get(key),token=++artistToken
+ const name=artistNames.get(key)||'Artist',token=++artistToken
  const snap={collection,albumKeys,artistPanel,artistName};artistPanel=null;artistName=name;remember();go('artistPage',{snap})
  $('main h1').textContent=name
  main.replaceChildren($('main header'))
@@ -815,14 +818,14 @@ async function act(action,k,recordID){
   return play(i,keys,false,'',true)
  }
  case 'playSong':{const s=songs[k];if(!s)return;return isSaavn(s)&&s.sourceId?playRelated({...s,id:s.sourceId}):notify('This track is unavailable.')}
- case 'recordOptions':{const i=catalogKey(catalogData.get(k));save();return act('details',i,k)}
+ case 'recordOptions':{const t=catalogData.get(k);if(!t)return;const i=catalogKey(t);save();return act('details',i,k)}
  case 'soundtrack':return soundtrack(k)
  case 'artist':return artistPage(k)
  case 'saveArtist':{const tracks=artistSet.slice();return askName('Save artist playlist',$('main h1').textContent,n=>saveList(n,tracks.map(catalogKey)))}
  case 'by':{const a=credits(k)[0];openSet(a,all().filter(i=>credits(i).includes(a)));break}
  case 'album':openSet(songs[k].album,all().filter(i=>norm(songs[i].album)===norm(songs[k].album)),true);break
  case 'chart':{const items=charts.get(k).map(catalogKey);save();openSet('Top 20 '+k,items);break}
- case 'retryChart':return chartPage($('[data-chart="'+k+'"]'))
+ case 'retryChart':{const el=$('[data-chart="'+k+'"]');if(el)return chartPage(el);break}
  case 'iosbackup':return exportIOS()
  case 'cancelImport':lookupID++;break
  case 'import':return importForm(k)
@@ -867,7 +870,7 @@ function localSettings(){
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='quality'){prefs.quality=e.target.value;streamCache.clear();save();notify('Quality applies to the next track')}
- if(e.target.id==='fade'){prefs.fade=Number(e.target.value);endFade();save()}
+ // Removed dead fade control handler
  const key=e.target.dataset.setting
  if(!key)return
  if(key==='shuffle'){state.shuffle=e.target.checked;player()}

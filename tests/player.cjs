@@ -50,13 +50,17 @@ const { chromium } = require("playwright-core"),
         album: { name: "Test album" },
         artists: { primary: [{ name: "Tester" }] },
       }));
+      if (url.pathname.endsWith("/search/songs") && url.searchParams.get("query")==="tester") {
+        if(pageIndex) items[0].name="Demo 2";
+        else items[3].name="Demo 2";
+      }
       if (url.pathname.endsWith("/search/albums") && url.searchParams.get("query")==="Orange")
         return r.fulfill({json:{data:{results:[{id:"1041693",name:"Orange",language:"telugu",year:2010}]}}});
       if (url.pathname.endsWith("/albums") && url.searchParams.has("id"))
         return r.fulfill({json:{data:{name:"Orange",songs:items.slice(0,7)}}});
       if (url.pathname.endsWith("/artists/123/songs")) {
         const songs=["Baarishein","Baarishien","Baarishein (Acoustic)","Alag Aasman","Alag Aasmaan","Rain 2","Rain 3","Wrong artist"].map((name,i)=>({
-          ...items[i], name, artists:{primary:[{id:i===7?"999":"123",name:"Tester"}]}
+          ...items[i], name, artists:{primary:[{id:i===7?"999":"123",name:"Tester"}],all:[{id:"123",role:"singer"}]}
         }));
         return r.fulfill({json:{data:{songs,total:songs.length}}});
       }
@@ -162,6 +166,7 @@ const { chromium } = require("playwright-core"),
     await page.fill("#query", "tester");
     await page.click('[data-extra="moreResults:1"]');
     await page.waitForSelector("text=End of available results");
+    assert.equal(await page.locator("#catalog b").evaluateAll(nodes=>nodes.filter(n=>n.textContent==="Demo 2").length),1);
     await page.click('[data-extra="artist:123"]');
     assert.equal(await page.locator("#files,[data-a=files]").count(),0);
     await page.waitForSelector(".artistrows b");

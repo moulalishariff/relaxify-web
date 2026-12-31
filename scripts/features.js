@@ -163,10 +163,9 @@ async function moreResults(target,term,page){
  try{
   const data=await metadata('search/songs',{query:term,page,limit:20})
   if(!target.isConnected||query.trim()!==term)return
-  const seen=new Set([...$('#catalog').querySelectorAll('[data-a^="saavn:"],[data-extra^="record:"]')].map(x=>(x.dataset.a||x.dataset.extra).split(':')[1]))
-  const fresh=data.results.map(record).filter(t=>t&&!seen.has(t.id))
+  const fresh=searchSongs(data.results.map(record).filter(Boolean),target.parentElement,true)
   if(fresh.length)target.insertAdjacentHTML('beforebegin',cards(fresh))
-  if(!fresh.length||data.results.length<20||(page+1)*20>=data.total)target.replaceWith('End of available results')
+  if(data.results.length<20||(page+1)*20>=data.total)target.replaceWith('End of available results')
   else target.dataset.extra='moreResults:'+(page+1)
  }catch{target.textContent='Retry loading more'}
  finally{target.disabled=false}
@@ -242,7 +241,7 @@ function library(){
  sec('Daily mixes',[...mixes()].map(([n,keys])=>'<button class="row mixrow" data-extra="mix:'+esc(n)+'">'+art(keys[0])+'<b class="grow">'+esc(n)+' Mix</b>'+keys.length+icon('chevron-right')+'</button>').join('')||'<p>Your language mixes grow as you listen.</p>')+
  add('import','Import playlist')+add('local','Offline music')
 }
-function openSet(name,keys){collection={name,keys};go('collection')}
+function openSet(name,keys,album=false){albumKeys=album?keys:null;collection={name,keys};go('collection')}
 function showSet(name,keys,actions=''){
  $('main h1').textContent=name
  main.querySelectorAll(':scope > :not(header)').forEach(x=>x.remove())
@@ -517,15 +516,14 @@ async function soundtrack(id){
  remember()
  const album=await metadata('albums',{id})
  if(generation!==searchGeneration||view!=='search')return
- const tracks=album.songs.map(record).filter(Boolean)
+ const tracks=artistSongs(album.songs.map(record).filter(Boolean),true)
  if(!tracks.length)return notify('No songs available for this album.')
  const keys=unique(tracks.map(catalogKey))
- save();openSet(cleanName(album.name),keys)
+ save();openSet(cleanName(album.name),keys,true)
 }
 function artistCredit(x,key,name){
  const credits=x.artists||{}
- const performers=[...(credits.primary||[]),...(credits.featured||[]),
-  ...(credits.all||[]).filter(c=>/^(singer|vocalist|featured_artists|primary_artists)$/i.test(c.role))]
+ const performers=credits.primary?.length?credits.primary:(credits.all||[]).filter(c=>c.role==='primary_artists')
  return performers.some(c=>c.id?String(c.id)===String(key):norm(cleanName(c.name))===norm(name))
 }
 const variant=/\b(?:acoustic|unplugged|instrumental|remix|reprise|slowed|sped up|nightcore|reverb|cover|lo[ -]?fi|live|alternate|remaster(?:ed)?|radio edit|8d audio|rendition)\b/i
@@ -534,7 +532,7 @@ function artistTitle(title){
  const stripped=base.replace(/\s+[-–—]\s+(.+)$/,(part,label)=>variant.test(label)?'':part).replace(/\s+(?:unplugged|acoustic|instrumental|cover|remix|reprise|lo[ -]?fi)(?: version)?$/i,'')
  return titleKey(stripped)||titleKey(title)
 }
-function artistSongs(items){
+function artistSongs(items,byArtist=false){
  const keys=new Map(),output=[]
  for(const t of items){
   const key=artistTitle(t.title)
@@ -547,13 +545,36 @@ function artistSongs(items){
     if(/[aeiou]/.test(key[i])&&/[aeiou]/.test(key[i+1]))candidates.push(key.slice(0,i)+key[i+1]+key[i]+key.slice(i+2))
    }
   }
-  const known=candidates.find(k=>keys.has(k))
+  const prefix=byArtist?norm(t.artist.split(',')[0])+':':''
+  const known=candidates.map(k=>prefix+k).find(k=>keys.has(k))
   const index=known===undefined?output.length:keys.get(known)
   if(!output[index]||(variant.test(output[index].title)&&!variant.test(t.title)))output[index]=t
-  keys.set(key,index)
-  if(/^[a-z]{4,}$/.test(key))keys.set(key.replace(/([aeiou])\1+/g,'$1'),index)
+  keys.set(prefix+key,index)
+  if(/^[a-z]{4,}$/.test(key))keys.set(prefix+key.replace(/([aeiou])\1+/g,'$1'),index)
  }
  return output
+}
+// Keep the first visible result stable when another page arrives.
+searchSongs=function(records,out,append=false){
+ const previous=append?out.searchTracks||[]:[]
+ const term=norm(query)
+ const credited=t=>t.artist.split(',').some(a=>norm(a)===term)
+ if(!append)out.artistQuery=records.some(credited)&&!records.some(t=>norm(t.title)===term)
+ if(out.artistQuery)records=records.filter(credited)
+ const merged=artistSongs([...previous,...records],true)
+ const fresh=merged.slice(previous.length)
+ out.searchTracks=[...previous,...fresh]
+ const section=$('.searchLibrary')
+ if(section){
+  const local=[...section.querySelectorAll('.row')].map(row=>{
+   const key=row.querySelector('[data-a^="track:"]').dataset.a.slice(6)
+   return {...songs[key],row}
+  })
+  const remaining=new Set(artistSongs([...out.searchTracks,...(out.artistQuery?local.filter(credited):local)],true).slice(out.searchTracks.length))
+  for(const t of local)t.row.hidden=!remaining.has(t)
+  section.hidden=!remaining.size
+ }
+ return fresh
 }
 let artistToken=0,artistSet=[],artistPanel,artistName
 async function artistPage(key){
@@ -741,7 +762,7 @@ async function act(action,k,recordID){
  case 'artistAlbum':{
   const album=unique(artistSet.map(t=>t.album).filter(Boolean))[Number(k)]
   const keys=artistSet.filter(t=>t.album===album).map(catalogKey)
-  save();openSet(album,keys);break
+  save();openSet(album,keys,true);break
  }
  case 'artistLocal':{
   const keys=unique(artistSet.map(match).filter(i=>songs[i]?.local))
@@ -752,7 +773,7 @@ async function act(action,k,recordID){
  case 'refreshMix':prefs.discoveryOffset=(prefs.discoveryOffset||0)+1;save();fillDiscovery();break
  case 'shuffleSet':{
   const keys=list.filter(canPlay)
-  if(keys.length){state.shuffle=true;play(keys[Math.floor(Math.random()*keys.length)],keys,false,'',true)}
+  if(keys.length){state.shuffle=true;play(keys[Math.floor(Math.random()*keys.length)],list,false,'',true)}
   break
  }
  case 'removeLocal':return removeLocal(k)
@@ -781,7 +802,7 @@ async function act(action,k,recordID){
  case 'removeLyrics':if(confirm('Remove the imported lyrics for this track?')){delete songs[song].lines;save();player()}break
  case 'share':{const t=songs[k],text=t.title+' — '+t.artist+(safeLink(t.link)?' '+t.link:'')
  if(navigator.share)await navigator.share({text});else{await navigator.clipboard.writeText(text);notify('Song details copied')}break}
- case 'end':queue=queue.filter(x=>x!==k);queue.push(k);updateQueue();break
+ case 'end':if(navigation.album&&!queue.includes(k))return notify('This queue is limited to the album.');queue=queue.filter(x=>x!==k);queue.push(k);updateQueue();break
  case 'clearQueue':queue=song?[song]:[];updateQueue();break
  case 'drop':if(queue[+k]!==song)queue.splice(+k,1);updateQueue();break
  case 'up':case 'down':{const i=+k,j=i+(action==='up'?-1:1);if(queue[j])[queue[i],queue[j]]=[queue[j],queue[i]];updateQueue();break}
@@ -799,7 +820,7 @@ async function act(action,k,recordID){
  case 'artist':return artistPage(k)
  case 'saveArtist':{const tracks=artistSet.slice();return askName('Save artist playlist',$('main h1').textContent,n=>saveList(n,tracks.map(catalogKey)))}
  case 'by':{const a=credits(k)[0];openSet(a,all().filter(i=>credits(i).includes(a)));break}
- case 'album':openSet(songs[k].album,all().filter(i=>norm(songs[i].album)===norm(songs[k].album)));break
+ case 'album':openSet(songs[k].album,all().filter(i=>norm(songs[i].album)===norm(songs[k].album)),true);break
  case 'chart':{const items=charts.get(k).map(catalogKey);save();openSet('Top 20 '+k,items);break}
  case 'retryChart':return chartPage($('[data-chart="'+k+'"]'))
  case 'iosbackup':return exportIOS()

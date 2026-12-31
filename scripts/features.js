@@ -457,7 +457,7 @@ function homeExtras(){
  const blocked=new Set([...state.blocked,...state.recent].map(k=>titleKey(songs[k]?.title||'')))
  const top=unique(state.recent.flatMap(credits)).slice(0,10)
  const recommended=all().filter(k=>!blocked.has(titleKey(songs[k].title))&&credits(k).some(n=>top.includes(n))).sort((a,b)=>day(a)-day(b)).slice(0,20)
- if(recommended.length)where.insertAdjacentHTML('beforebegin',sec('Made for you','<div class="catalog">'+recommended.map(k=>'<button class="suggest" data-extra="details:'+k+'">'+info(k)+'</button>').join('')+'</div>'))
+ if(recommended.length)where.insertAdjacentHTML('beforebegin',sec('Made for you','<div class="catalog">'+recommended.map(k=>'<button class="suggest" data-extra="playSong:'+k+'">'+info(k)+'</button>').join('')+'</div>'))
  observer=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){observer.unobserve(e.target);chartPage(e.target)}}),{rootMargin:'180px'})
  for(const lang of prefs.languages){
   const panel=document.createElement('section');panel.dataset.chart=lang;panel.innerHTML=title('Top 20 '+lang)+'<p>Finding tracks…</p>'
@@ -807,7 +807,7 @@ async function act(action,k,recordID){
  case 'clearQueue':queue=song?[song]:[];updateQueue();break
  case 'drop':if(queue[+k]!==song)queue.splice(+k,1);updateQueue();break
  case 'up':case 'down':{const i=+k,j=i+(action==='up'?-1:1);if(queue[j])[queue[i],queue[j]]=[queue[j],queue[i]];updateQueue();break}
- case 'details':menu(songs[k].title,add('record:'+recordID,'Play','primary')+btn('append:'+k,'list-plus','Add to playlist')+btn('like:'+k,'heart',state.likes.includes(k)?'Unlike':'Like')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(safeLink(songs[k].link)?'<a class="tile" href="'+esc(songs[k].link)+'" rel="noopener noreferrer" target="_blank">Official page ↗</a>':''));break
+ case 'details':menu(songs[k].title,(recordID?add('record:'+recordID,'Play','primary'):add('playSong:'+k,'Play','primary'))+btn('append:'+k,'list-plus','Add to playlist')+btn('like:'+k,'heart',state.likes.includes(k)?'Unlike':'Like')+btn('block:'+k,'x',state.blocked.includes(k)?'Include in mix':'Not interested')+(safeLink(songs[k].link)?'<a class="tile" href="'+esc(songs[k].link)+'" rel="noopener noreferrer" target="_blank">Official page ↗</a>':''));break
  case 'record':{
   const t=catalogData.get(k)
   if(!t)return
@@ -816,6 +816,7 @@ async function act(action,k,recordID){
   if(song===i&&!audio.paused){rebindCurrent(keys);full.hidden=false;player();return}
   return play(i,keys,false,'',true)
  }
+ case 'playSong':{const s=songs[k];if(!s)return;return isSaavn(s)&&s.sourceId?playRelated({...s,id:s.sourceId}):play(k,[k])}
  case 'recordOptions':{const i=catalogKey(catalogData.get(k));save();return act('details',i,k)}
  case 'soundtrack':return soundtrack(k)
  case 'artist':return artistPage(k)

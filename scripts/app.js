@@ -9,7 +9,7 @@ const tile=(a,k,t,n,c='')=>'<button class="tile" data-a="'+a+'"><span class="art
 let region='Hindi',catalogTimer,lookup
 const catalogCache=new Map(),releases=new Map(),streamCache=new Map()
 const isSaavn=s=>s?.provider==='JioSaavn'&&/^[a-z0-9_-]+$/i.test(s?.sourceId||'')
-const canPlay=k=>Boolean(songs[k]?.local||isSaavn(songs[k]))
+const canPlay=k=>isSaavn(songs[k])
 function cleanName(x){return String(x||'').replaceAll('&amp;','&').replaceAll('&#039;',"'").replaceAll('&apos;',"'").replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>')}
 function safeLink(x){return /^https:\/\/(www\.)?jiosaavn\.com\/song\//i.test(x||'')}
 function httpsOnly(x){try{const u=new URL(x);return u.protocol==='https:'?u.href:''}catch{return ''}}
@@ -135,7 +135,7 @@ function render(){
  if(home)body+='<section>'+title('Recently played',state.recent.length?btn('recent','','View all','active'):'')+(state.recent.length?rows(state.recent.slice(0,6)):'<div class="empty">'+icon('audio-lines')+'<h3>Your listening history starts here</h3><p>Play a song to see it here, or bring over your saved playlists.</p>'+btn('backup','import','Import library','pill')+'</div>')+'</section>'
  else body+='<section>'+title('Playlists',btn('new','plus','New','active'))+'<div class="grid">'+Object.entries(state.lists).map(([k,p])=>tile(k,'list-music',p.name,p.items.length+' tracks','purple')).join('')+tile('backup','import','Import library','relaxify JSON backup','blue')+'</div></section><section>'+title('Made for you')+'<div class="grid">'+tile('mix','shuffle','Daily mix','From listening history')+tile('dna','audio-lines','Music DNA','Your most played','blue')+'</div></section>'
  }else if(view==='search')body='<input type="search" aria-label="Search library" placeholder="Song, album or artist" id="query" value="'+esc(query)+'"><div id="results"></div>'
- else if(view==='settings')body=title('Music & streaming')+'<p>Stream directly from your hosted API over HTTPS. Clearing website data removes your local library. JSON backups contain playlists and track details only.</p><section class="grid">'+tile('backup','import','Import library','Merge a JSON backup','purple')+tile('export','download','Export library','Save track lists','blue')+'</section><section>'+title('Playback')+btn('timer','timer',sleep?'Cancel sleep timer':'Sleep timer','pill')+'<p>Start playback before switching apps or locking the screen. Background controls depend on your browser and device.</p></section><section>'+title('Offline')+'<p>Open this website once online, then add it to your Home Screen. Previously saved offline tracks remain available while browser storage is retained.</p></section>'
+ else if(view==='settings')body=title('Music & streaming')+'<p>Stream directly from your hosted API over HTTPS. Clearing website data removes your local library. JSON backups contain playlists and track details only.</p><section class="grid">'+tile('backup','import','Import library','Merge a JSON backup','purple')+tile('export','download','Export library','Save track lists','blue')+'</section><section>'+title('Playback')+btn('timer','timer',sleep?'Cancel sleep timer':'Sleep timer','pill')+'<p>Start playback before switching apps or locking the screen. Background controls depend on your browser and device.</p></section><section>'+title('Offline')+'<p>Open this website once online, then add it to your Home Screen. Streaming requires an active internet connection. Local audio playback is disabled.</p></section>'
  else{
  let a=p?.items||({likes:state.likes,recent:state.recent,all:all(),queue,dna:state.recent.slice().sort((a,b)=>state.counts[b]-state.counts[a]),mix:state.recent.filter(k=>!state.blocked.includes(k)).sort((a,b)=>day(a)-day(b))})[view]||all().filter(k=>songs[k].artist.toLowerCase().split(/, */).includes(view.slice(7).toLowerCase()))
  body=title(a.length+' tracks',a.some(canPlay)?btn('playlist','play','Play all','primary'):'')+(p?btn('populate:'+view,'plus','Add songs','active'):'')+(a.some(k=>!canPlay(k))?'<p>Tap an unavailable song to search for it.</p>':'')+rows(a)
@@ -157,19 +157,9 @@ async function startTrack(k,a,restore=false,move='',bounded=fromCollection()){
  const album=view==='collection'&&a===albumKeys
  let token=++serial
  try{
-  let src=''
-  if(songs[k]?.local){
-   let blob=await storage('audio',k)
-   if(token!==serial)return
-   if(!blob)throw Error('Could not open that local file.')
-   audio.pause();if(url)URL.revokeObjectURL(url)
-   src=url=URL.createObjectURL(blob)
-  }else{
-   const streamUrl=await resolveStream(songs[k].sourceId,restore)
-   if(token!==serial)return
-   audio.pause();if(url){URL.revokeObjectURL(url);url=''}
-   src=streamUrl
-  }
+  const src=await resolveStream(songs[k].sourceId,restore)
+  if(token!==serial)return
+  audio.pause()
   queue=unique(a.filter(canPlay));qi=queue.indexOf(k);if(qi<0){queue=[k];qi=0}
   if(!restore){
    if(move)movedTo(k,move)
@@ -277,7 +267,7 @@ function player(){
 audio.onended=()=>step(1,true)
 audio.onplay=audio.onpause=()=>{if('mediaSession'in navigator)navigator.mediaSession.playbackState=audio.paused?'paused':'playing';player();if(view!=='search')render()}
 audio.ontimeupdate=tick
-audio.onerror=()=>{if(song&&!songs[song]?.local&&isSaavn(songs[song]))notify('Stream expired or unavailable. Tap again to retry.');else notify('This audio file could not be played.')}
+audio.onerror=()=>notify('Stream expired or unavailable. Tap again to retry.')
 document.addEventListener('input',e=>{if(e.target.type==='range'&&isFinite(audio.duration))audio.currentTime=audio.duration*e.target.value/1000})
 if('mediaSession'in navigator)for(let [key,handler]of Object.entries({play:()=>audio.play(),pause:()=>audio.pause(),nexttrack:()=>step(1),previoustrack:()=>step(-1),seekto:e=>audio.currentTime=e.seekTime}))try{navigator.mediaSession.setActionHandler(key,handler)}catch{}
 function menu(name,body){modal.innerHTML=title(name,btn('dismiss','x'))+body;if(!modal.open)modal.showModal()}

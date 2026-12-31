@@ -105,7 +105,7 @@ function voice(){
   query=phrase.replace(/^play\s+/i,'')
   if(view!=='search')return
   $('#query').value=query;remember();results()
-  const matches=all().filter(k=>songs[k].local&&[songs[k].title,songs[k].title+' by '+songs[k].artist].some(x=>norm(x)===norm(query)))
+  const matches=[]
   if(/^play\s+/i.test(phrase)&&matches.length===1)play(matches[0],matches)
  }
  mic.onerror=()=>notify('Voice search unavailable. Type your search instead.')
@@ -138,18 +138,16 @@ function toolsForView(){
  if(view==='recent')$('main header').insertAdjacentHTML('afterend',add('history','Clear history'))
  const playButton=$('main [data-a="playlist"]')
  if(playButton&&view!=='queue'&&list.filter(canPlay).length>1)playButton.insertAdjacentHTML('beforebegin',add('shuffleSet','Shuffle','active'))
- if(view==='settings'||view==='collection'&&collection?.name==='Offline music'){
+ if(view==='settings'){
   const panel=document.createElement('p')
   panel.className='usage'
   main.append(panel)
-  panel.textContent=all().filter(k=>songs[k].local).length+' offline tracks'
-  navigator.storage?.estimate?.().then(({usage})=>{if(usage)panel.textContent+=' · '+(usage/1048576).toFixed(1)+' MB of site data'}).catch(()=>{})
+  navigator.storage?.estimate?.().then(({usage})=>{if(usage)panel.textContent=(usage/1048576).toFixed(1)+' MB of site data'}).catch(()=>{})
  }
 }
 function artistControls(panel){
  const albums=unique(artistSet.map(t=>t.album).filter(Boolean))
- const local=artistSet.map(match).filter(k=>songs[k]?.local)
- panel.insertAdjacentHTML('afterbegin','<div class="filters">'+add('artistTracks','Songs')+add('artistAlbums','Albums ('+albums.length+')')+(local.length?add('artistLocal','Play library matches ('+local.length+')'):'')+'</div><div class="albumPanel" hidden>'+albums.map((a,i)=>add('artistAlbum:'+i,a)).join('')+'</div>')
+ panel.insertAdjacentHTML('afterbegin','<div class="filters">'+add('artistTracks','Songs')+add('artistAlbums','Albums ('+albums.length+')')+'</div><div class="albumPanel" hidden>'+albums.map((a,i)=>add('artistAlbum:'+i,a)).join('')+'</div>')
 }
 function timerDisplay(){
  const label=$('.full [data-a="timer"]')
@@ -252,12 +250,12 @@ function settings(){
  const checks=langs.map(n=>'<label class="check"><input type="checkbox" data-language="'+n+'" '+(prefs.languages.includes(n)?'checked':'')+'>'+n+'</label>').join('')
  return localSettings()+sec('Home languages','<div class="grid">'+checks+'</div>')+sec('Lyrics',add('lyrics','Text size, timing & automatic lyrics'))+
  sec('Listening activity',btn('dna','audio-lines','Music DNA','pill')+add('blocked','Not interested')+add('resetStats','Reset statistics'))+
- sec('Storage & privacy',add('local','Offline music')+add('cache','Clear search cache')+add('history','Clear recent history'))+
+ sec('Storage & privacy',add('cache','Clear search cache')+add('history','Clear recent history'))+
  sec('Transfer library',add('import','Import playlist')+add('iosbackup','Export iOS backup')+'<p>iOS backups include supported providers and rules. Local and catalog-only playlist entries transfer as unmatched. Use Export library above to keep all favorites and history. Audio stays on this device.</p>')
 }
 function extras(k){
  const s=songs[k]
- return (s.local?add('removeLocal:'+k,'Remove offline copy'):'')+add('share:'+k,'Share song')+ (s.album?add('album:'+k,'More from album'):'')+
+ return add('share:'+k,'Share song')+ (s.album?add('album:'+k,'More from album'):'')+
  (s.artist?add('by:'+k,'Artist playlist'):'')+add('language:'+k,'Set language')+
  (canPlay(k)&&song&&k!==song?add('end:'+k,'Add to end of queue'):'')
 }
@@ -795,7 +793,7 @@ async function act(action,k,recordID){
  case 'mix':openSet(k+' Mix',mixes().get(k).sort((a,b)=>day(a)-day(b)));break
  case 'week':openSet('Last seven days',ruleItems({days:7}));break
  case 'period':periodOffset=0;period=k;render();break
- case 'local':openSet('Offline music',all().filter(i=>songs[i].local));break
+ case 'local':notify('Local music playback is disabled.');break
  case 'blocked':openSet('Not interested',state.blocked);break
  case 'language':{const n=prompt('Song language',songs[k].language||'');if(n?.trim()){songs[k].language=n.trim();save();render()}break}
  case 'lyrics':return lyricsOptions()
@@ -816,7 +814,7 @@ async function act(action,k,recordID){
   if(song===i&&!audio.paused){rebindCurrent(keys);full.hidden=false;player();return}
   return play(i,keys,false,'',true)
  }
- case 'playSong':{const s=songs[k];if(!s)return;return isSaavn(s)&&s.sourceId?playRelated({...s,id:s.sourceId}):play(k,[k])}
+ case 'playSong':{const s=songs[k];if(!s)return;return isSaavn(s)&&s.sourceId?playRelated({...s,id:s.sourceId}):notify('This track is unavailable.')}
  case 'recordOptions':{const i=catalogKey(catalogData.get(k));save();return act('details',i,k)}
  case 'soundtrack':return soundtrack(k)
  case 'artist':return artistPage(k)
@@ -858,88 +856,14 @@ document.addEventListener('change',e=>{
  prefs.languages=e.target.checked?unique([...prefs.languages,lang]):prefs.languages.filter(x=>x!==lang);save()
 })
 
-// Local files only. Do not attach a Web Audio source node to the shared player.
-let fade,normalToken=0,normalVolume=null
-const levels=new Map()
-function endFade(){
- if(!fade)return
- const f=fade;fade=null
- clearInterval(f.interval)
- f.tail?.pause()
- if(f.url)URL.revokeObjectURL(f.url)
- if(f.target===song)audio.volume=normalVolume??f.volume
-}
-async function normalizeLocal(){
- const k=song,token=++normalToken
- if(fade?.switching)return
- if(normalVolume!==null){audio.volume=normalVolume;normalVolume=null}
- if(!prefs.normalize||!songs[k]?.local||!window.OfflineAudioContext)return
- try{
-  if(!levels.has(k)){
-   const file=await storage('audio',k)
-   if(!file||file.size>32000000||token!==normalToken)return
-   const ctx=new OfflineAudioContext(1,1,12000)
-   const data=await ctx.decodeAudioData(await file.arrayBuffer())
-   const samples=data.getChannelData(0)
-   let sum=0
-   for(let n=0;n<samples.length;n+=8)sum+=samples[n]**2
-   const rms=Math.sqrt(sum*8/samples.length)
-   levels.set(k,rms>0.001?Math.min(1,.115/rms):1)
-  }
-  if(token!==normalToken||k!==song||!prefs.normalize||fade)return
-  normalVolume=audio.volume;audio.volume=normalVolume*levels.get(k)
- }catch{/* Decoding support varies. Keep the original volume. */}
-}
-audio.addEventListener('loadstart',normalizeLocal)
-audio.addEventListener('pause',()=>{if(!fade?.switching)endFade()})
-audio.addEventListener('seeking',()=>{if(!fade?.switching)endFade()})
-audio.addEventListener('timeupdate',async()=>{
- if(!song||!songs[song]?.local||audio.paused||audio.seeking||state.shuffle||state.repeat||sleep||fade||!Number.isFinite(audio.duration))return
- const seconds=audio.duration-audio.currentTime
- if(!navigation.bounded&&prefs.related&&seconds<12&&qi===queue.length-1){
-  const current=credits(song).map(norm)
-  const next=all().find(k=>songs[k].local&&!queue.includes(k)&&!state.blocked.includes(k)&&credits(k).some(n=>current.includes(norm(n))&&norm(n)!=='unknownartist'))
-  if(next){queue.push(next);state.queue=queue;save()}
- }
- const target=queue[qi+1]
- if(!prefs.fade||prefs.normalize&&normalVolume!==null&&audio.volume===0||!songs[target]?.local||seconds>prefs.fade||seconds<.8||audio.duration<2*prefs.fade)return
- const f=fade={from:song,target,volume:audio.volume}
- try{
-  const file=await storage('audio',song)
-  if(fade!==f||song!==f.from||audio.paused||!file)return
-  f.url=URL.createObjectURL(file);f.tail=new Audio(f.url)
-  f.tail.volume=0
-  if(f.tail.volume!==0)return
-  f.tail.currentTime=audio.currentTime
-  await f.tail.play()
-  if(fade!==f||song!==f.from||audio.paused||queue[qi+1]!==target)return
-  f.switching=true
-  f.tail.volume=f.volume
-  f.volume=normalVolume??f.volume;normalVolume=null
-  audio.volume=0
-  await play(target,queue,false,"forward")
-  f.switching=false
-  if(song!==target||fade!==f||audio.paused){audio.volume=f.volume;return}
-  const start=performance.now(),duration=Math.max(.1,f.tail.duration-f.tail.currentTime)*1000
-  f.interval=setInterval(()=>{
-   if(fade!==f)return
-   if(song!==target||audio.paused||f.tail.ended)return endFade()
-   const p=Math.min(1,(performance.now()-start)/duration)
-   f.tail.volume=f.volume*(1-p);audio.volume=f.volume*p
-   if(p===1){endFade();if(prefs.normalize)normalizeLocal()}
-  },60)
- }catch{if(f.switching)audio.volume=f.volume}
- finally{if(fade===f&&!f.interval)endFade()}
-})
+// Local music playback and transitions removed (streaming-only).
+function endFade(){}
+function normalizeLocal(){}
 function localSettings(){
  const checkbox=(key,text,on)=>'<label class="check"><input type="checkbox" data-setting="'+key+'" '+(on?'checked':'')+'>'+text+'</label>'
  return sec('Playback controls','<label>Audio quality<select id="quality">'+options([['high','High'],['standard','Standard'],['dataSaver','Data saver']],prefs.quality||'high')+'</select></label>'+checkbox('shuffle','Shuffle',state.shuffle)+
  (navigator.mediaDevices?.selectAudioOutput&&audio.setSinkId?add('output','Choose audio output'):'')+
- (audio.webkitShowPlaybackTargetPicker?add('airplay','AirPlay'):'')+
- '<p>Imported files play at their original quality.</p>')+
- sec('Local transitions','<label>Crossfade<select id="fade">'+options(Array.from({length:13},(_,i)=>i).map(x=>[x,x?x+' seconds':'Off']),prefs.fade||0)+'</select></label>'+
- checkbox('normalize','Level loud tracks',prefs.normalize)+checkbox('related','Autoplay related songs',prefs.related)+
- '<p>Crossfade runs between consecutive local tracks in order, where browser volume control is supported. Leveling analyzes files up to 32 MB.</p>')
+ (audio.webkitShowPlaybackTargetPicker?add('airplay','AirPlay'):''))
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='quality'){prefs.quality=e.target.value;streamCache.clear();save();notify('Quality applies to the next track')}
